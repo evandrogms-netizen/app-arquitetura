@@ -12,6 +12,7 @@ import { AbaGuia } from './components/AbaGuia';
 import { DownloadLandingPage } from './pages/DownloadLandingPage';
 import { useAppStore } from './store/useAppStore';
 import { useFloorplanStore } from './store/useFloorplanStore';
+import { useDriveSyncStore } from './store/useDriveSyncStore';
 import {
   checkForAppUpdate,
   type ReadyAppUpdate,
@@ -49,7 +50,9 @@ export function App() {
 
   useEffect(() => {
     if (!showApp) return;
-    void hydrateLastProject();
+    void hydrateLastProject().then(() => {
+      useDriveSyncStore.getState().initListenersAndSync();
+    });
   }, [hydrateLastProject, showApp]);
 
   useEffect(() => {

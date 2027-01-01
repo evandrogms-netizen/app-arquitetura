@@ -49,6 +49,8 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ env.APP_VERSION }}
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_DRIVE_BRIDGE_URL: ${{ secrets.VITE_DRIVE_BRIDGE_URL }}
+          VITE_DRIVE_BRIDGE_KEY: ${{ secrets.VITE_DRIVE_BRIDGE_KEY }}
         run: npm run build
 
       - name: Gerar pacote dist.zip e version.json
@@ -112,6 +114,8 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ needs.web_and_ota.outputs.app_version }}
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_DRIVE_BRIDGE_URL: ${{ secrets.VITE_DRIVE_BRIDGE_URL }}
+          VITE_DRIVE_BRIDGE_KEY: ${{ secrets.VITE_DRIVE_BRIDGE_KEY }}
         run: npm run build
 
       - name: Sincronizar projeto Android (Capacitor)
