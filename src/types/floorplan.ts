@@ -91,6 +91,8 @@ export interface FloorplanProject {
   larguraM: number;
   comprimentoM: number;
   areaTotalM2: number;
+  driveFileId?: string;
+  lastSyncedAt?: string;
 }
 
 export const ROOM_KIND_LABELS: Record<RoomKind, string> = {

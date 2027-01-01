@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Download, FileText, Share2, X } from 'lucide-react';
+import { CloudUpload, Download, FileText, Share2, X } from 'lucide-react';
 import type { FloorplanProject } from '../../types/floorplan';
+import { useDriveSyncStore } from '../../store/useDriveSyncStore';
 import {
+  buildPrintSheetBlob,
   downloadPrintSheetPdf,
   downloadPrintSheetPng,
   renderPrintSheetCanvas,
@@ -23,6 +25,7 @@ export function PrintSheetModal({
   project,
   authorName,
 }: PrintSheetModalProps) {
+  const uploadSheet = useDriveSyncStore((s) => s.uploadSheet);
   const [style, setStyle] = useState<SheetStyle>('papel');
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [busy, setBusy] = useState(false);
@@ -70,6 +73,24 @@ export function PrintSheetModal({
     }
   };
 
+  const handleSaveToDrive = async () => {
+    setBusy(true);
+    setStatusMsg('');
+    try {
+      const { blob, fileName, mimeType } = await buildPrintSheetBlob(
+        project,
+        authorName,
+        style,
+      );
+      const res = await uploadSheet(blob, fileName, mimeType);
+      setStatusMsg(res.message);
+    } catch {
+      setStatusMsg('Não foi possível enviar para o Google Drive agora.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <AnimatePresence>
       {open && (
@@ -91,7 +112,7 @@ export function PrintSheetModal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.98 }}
             transition={{ duration: 0.2 }}
-            className="card-papel flex max-h-[90dvh] w-full max-w-md flex-col rounded-3xl p-4"
+            className="card-papel flex max-h-[92dvh] w-full max-w-md flex-col overflow-y-auto rounded-3xl p-4"
           >
             <div className="mb-3 flex items-center justify-between gap-2">
               <div>
@@ -160,7 +181,7 @@ export function PrintSheetModal({
 
             {statusMsg && (
               <p
-                className="mb-2.5 rounded-xl px-3 py-2 text-center text-xs font-semibold"
+                className="mb-2.5 rounded-xl px-3 py-2 text-center text-xs font-semibold leading-snug"
                 style={{ backgroundColor: 'var(--musgo-suave)', color: 'var(--musgo)' }}
               >
                 {statusMsg}
@@ -174,7 +195,7 @@ export function PrintSheetModal({
                 type="button"
                 onClick={handlePng}
                 disabled={busy}
-                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold transition active:scale-[0.98]"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold transition active:scale-[0.98]"
                 style={{
                   backgroundColor: 'var(--primaria)',
                   color: 'var(--primaria-texto)',
@@ -184,13 +205,29 @@ export function PrintSheetModal({
                 <span>Baixar Imagem (PNG)</span>
               </button>
 
+              <button
+                id="botao-salvar-prancha-drive"
+                type="button"
+                onClick={() => void handleSaveToDrive()}
+                disabled={busy}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-bold transition active:scale-[0.98]"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  borderColor: 'var(--borda-forte)',
+                  color: 'var(--primaria)',
+                }}
+              >
+                <CloudUpload className="h-4 w-4" aria-hidden="true" />
+                <span>Salvar no Google Drive</span>
+              </button>
+
               <div className="grid grid-cols-2 gap-2">
                 <button
                   id="botao-baixar-pdf"
                   type="button"
                   onClick={() => void handlePdf()}
                   disabled={busy}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2.5 text-xs font-bold transition active:scale-[0.98]"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2.5 text-xs font-bold transition active:scale-[0.98]"
                   style={{
                     backgroundColor: 'var(--bg-app)',
                     borderColor: 'var(--borda-forte)',
@@ -206,7 +243,7 @@ export function PrintSheetModal({
                   type="button"
                   onClick={() => void handleShare()}
                   disabled={busy}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2.5 text-xs font-bold transition active:scale-[0.98]"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 py-2.5 text-xs font-bold transition active:scale-[0.98]"
                   style={{
                     backgroundColor: 'var(--musgo-suave)',
                     borderColor: 'color-mix(in srgb, var(--musgo) 35%, transparent)',

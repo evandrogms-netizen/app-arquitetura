@@ -57,6 +57,8 @@ export function normalizeProject(raw: StoredProject): FloorplanProject {
       comprimentoM: raw.comprimentoM ?? 0,
       areaTotalM2: raw.areaTotalM2 ?? 0,
       criadoEm: raw.criadoEm ?? raw.atualizadoEm,
+      driveFileId: raw.driveFileId,
+      lastSyncedAt: raw.lastSyncedAt,
     };
   }
 

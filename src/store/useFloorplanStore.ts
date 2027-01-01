@@ -33,6 +33,7 @@ import {
   salvarProjetoLocal,
   salvarUltimoProjetoId,
 } from '../db/localDb';
+import { useDriveSyncStore } from './useDriveSyncStore';
 
 const MAX_HISTORY = 50;
 
@@ -667,6 +668,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         await salvarProjetoLocal(project);
         await salvarUltimoProjetoId(project.id);
         set({ saveStatus: 'salvo', lastSavedAt: now });
+        useDriveSyncStore.getState().scheduleAutoSync(project);
         return project;
       } catch {
         set({ saveStatus: 'pronto' });

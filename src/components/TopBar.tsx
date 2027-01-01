@@ -1,5 +1,6 @@
-import { Compass, Moon, Sun, Stamp } from 'lucide-react';
+import { Cloud, CloudCheck, CloudOff, Compass, Moon, Stamp, Sun } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { useDriveSyncStore } from '../store/useDriveSyncStore';
 
 const TITULOS_ABA = {
   criar: 'Prancheta livre',
@@ -14,8 +15,19 @@ export function TopBar() {
   const apelido = useAppStore((s) => s.apelido);
   const alternarTema = useAppStore((s) => s.alternarTema);
   const abrirEdicaoApelido = useAppStore((s) => s.abrirEdicaoApelido);
+  const setAbaAtiva = useAppStore((s) => s.setAbaAtiva);
+
+  const driveStatus = useDriveSyncStore((s) => s.status);
 
   const estaEscuro = tema === 'escuro';
+  const driveLabel =
+    driveStatus === 'sincronizado'
+      ? 'Google Drive sincronizado. Abrir projetos'
+      : driveStatus === 'offline'
+        ? 'Sem internet. Plantas salvas no celular. Abrir projetos'
+        : driveStatus === 'nao_configurado'
+          ? 'Backup no Google Drive não ativado ainda. Abrir projetos'
+          : 'Backup no Google Drive. Abrir projetos';
 
   return (
     <header
@@ -54,10 +66,37 @@ export function TopBar() {
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
+            id="botao-nuvem-topo"
+            onClick={() => setAbaAtiva('projetos')}
+            aria-label={driveLabel}
+            title={driveLabel}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-xl border transition active:scale-[0.96]"
+            style={{
+              backgroundColor: 'var(--bg-superficie)',
+              borderColor: 'var(--borda)',
+              color:
+                driveStatus === 'sincronizado'
+                  ? 'var(--musgo)'
+                  : driveStatus === 'offline'
+                    ? 'var(--terracota)'
+                    : 'var(--texto-suave)',
+            }}
+          >
+            {driveStatus === 'sincronizado' ? (
+              <CloudCheck className="h-4 w-4" aria-hidden="true" />
+            ) : driveStatus === 'offline' ? (
+              <CloudOff className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Cloud className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
             id="botao-editar-carimbo"
             onClick={abrirEdicaoApelido}
             aria-label={apelido ? `Editar nome no carimbo: ${apelido}` : 'Colocar nome no carimbo'}
-            className="inline-flex h-11 max-w-[116px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition active:scale-[0.98]"
+            className="inline-flex h-11 max-w-[100px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition active:scale-[0.98]"
             style={{
               backgroundColor: 'var(--bg-superficie)',
               borderColor: 'var(--borda)',

@@ -517,3 +517,23 @@ export async function sharePrintSheet(
   downloadPrintSheetPng(project, authorName, style);
   return 'downloaded';
 }
+
+export async function buildPrintSheetBlob(
+  project: FloorplanProject,
+  authorName: string,
+  style: SheetStyle,
+): Promise<{ blob: Blob; fileName: string; mimeType: 'image/png' }> {
+  const canvas = renderPrintSheetCanvas(project, authorName, style);
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((result) => {
+      if (result) resolve(result);
+      else reject(new Error('Falha ao gerar imagem da prancha'));
+    }, 'image/png');
+  });
+
+  return {
+    blob,
+    fileName: `${slugFileName(project.nome)}-${style}.png`,
+    mimeType: 'image/png',
+  };
+}

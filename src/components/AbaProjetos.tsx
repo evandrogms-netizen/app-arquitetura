@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { ArrowRight, Award, FolderOpen, LayoutGrid, Plus, Trash2 } from 'lucide-react';
 import { FLOORPLAN_TEMPLATES } from '../data/templates';
 import { TemplatePreviewSvg } from './TemplatePreviewSvg';
+import { DriveBackupCard } from './DriveBackupCard';
 import { formatAreaM2 } from '../features/canvas/geometry';
 import { useAppStore } from '../store/useAppStore';
 import { useFloorplanStore } from '../store/useFloorplanStore';
@@ -63,6 +64,9 @@ export function AbaProjetos() {
           {completedMissionIds.length}/8 missões
         </span>
       </div>
+
+      {/* Backup opcional no Google Drive */}
+      <DriveBackupCard />
 
       {/* Projetos salvos localmente */}
       <section aria-labelledby="titulo-salvos">
