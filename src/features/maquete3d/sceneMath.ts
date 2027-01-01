@@ -1,8 +1,9 @@
-import type {
-  FloorplanProject,
-  Opening,
-  Point,
-  Wall,
+import {
+  isWindowOpening,
+  type FloorplanProject,
+  type Opening,
+  type Point,
+  type Wall,
 } from '../../types/floorplan';
 import { getFloorplanBounds, wallLength } from '../canvas/geometry';
 
@@ -144,9 +145,10 @@ export function sliceWallIntoSolidBoxes(
       });
     }
 
-    if (op.opening.type === 'janela') {
-      // Peitoril (0..100 cm)
-      const sillTop = Math.min(WINDOW_SILL_CM, h);
+    if (isWindowOpening(op.opening.type)) {
+      // Peitoril (0..100 cm ou 0..155 cm para janela basculante)
+      const sillCm = op.opening.type === 'janela-alta' ? 155 : WINDOW_SILL_CM;
+      const sillTop = Math.min(sillCm, h);
       if (sillTop > 1) {
         boxes.push({
           offsetStartCm: op.start,

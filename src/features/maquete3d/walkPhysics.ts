@@ -1,0 +1,343 @@
+import * as THREE from 'three';
+import { isWindowOpening, type FloorplanProject, type Opening, type Point, type Wall } from '../../types/floorplan';
+import { getWallSegmentsWithOpenings, polygonCentroid } from '../canvas/geometry';
+import { cmToMeters, toWorld3D } from './sceneMath';
+
+export const WALK_SPEED = 3.2;
+export const RUN_SPEED = 5.4;
+export const FLY_VERTICAL_SPEED = 3.0;
+export const JUMP_VELOCITY = 4.6;
+export const GRAVITY = 13.5;
+export const PLAYER_RADIUS_M = 0.28;
+export const EYE_HEIGHT_M = 1.58;
+export const HEAD_HEIGHT_M = 1.62;
+export const MIN_CAM_DIST = 1.6;
+export const MAX_CAM_DIST = 4.8;
+export const DEFAULT_CAM_DIST = 3.0;
+export const MIN_PITCH_RAD = (-68 * Math.PI) / 180;
+export const MAX_PITCH_RAD = (70 * Math.PI) / 180;
+export const DOOR_PROXIMITY_M = 1.7;
+
+export interface SolidSegment2D {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  halfThickM: number;
+}
+
+export interface WalkState {
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  yaw: number;
+  pitch: number;
+  grounded: boolean;
+  flying: boolean;
+}
+
+export interface WalkInput {
+  /** -1 (esquerda) .. +1 (direita) */
+  moveX: number;
+  /** -1 (trás) .. +1 (frente) */
+  moveForward: number;
+  run: boolean;
+  jumpPressed: boolean;
+  descendPressed?: boolean;
+}
+
+/** Lerp independente de FPS (funciona igual em 60 Hz e 120 Hz no Galaxy S20) */
+export function frameEase(easeAt60Hz: number, dt: number): number {
+  return 1 - Math.pow(1 - easeAt60Hz, Math.max(0, dt) * 60);
+}
+
+/** Converte segmentos sólidos reais (descontando vãos de portas/portões, mantendo janelas fechadas) para metros 3D */
+export function buildSolidWallSegments3D(
+  walls: Wall[],
+  openings: Opening[],
+  centerCm: Point,
+): SolidSegment2D[] {
+  const passableOpenings = openings.filter((o) => !isWindowOpening(o.type));
+  const result: SolidSegment2D[] = [];
+  for (const wall of walls) {
+    const segs = getWallSegmentsWithOpenings(wall, passableOpenings);
+    const halfThickM = Math.max(0.06, cmToMeters(wall.thicknessCm) / 2);
+    for (const seg of segs) {
+      const a = toWorld3D(seg.start, centerCm);
+      const b = toWorld3D(seg.end, centerCm);
+      result.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, halfThickM });
+    }
+  }
+  return result;
+}
+
+/** Resolve colisão círculo × segmentos com deslizamento suave ao longo das paredes */
+export function resolveCircleWallCollision(
+  x: number,
+  z: number,
+  radius: number,
+  segments: SolidSegment2D[],
+): { x: number; z: number } {
+  let px = x;
+  let pz = z;
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const s of segments) {
+      const abx = s.bx - s.ax;
+      const abz = s.bz - s.az;
+      const abLenSq = abx * abx + abz * abz;
+      if (abLenSq < 1e-6) continue;
+
+      const t = Math.max(0, Math.min(1, ((px - s.ax) * abx + (pz - s.az) * abz) / abLenSq));
+      const cx = s.ax + abx * t;
+      const cz = s.az + abz * t;
+      const dx = px - cx;
+      const dz = pz - cz;
+      const distSq = dx * dx + dz * dz;
+      const minDist = radius + s.halfThickM;
+
+      if (distSq < minDist * minDist) {
+        const dist = Math.sqrt(distSq);
+        if (dist > 1e-5) {
+          const push = minDist - dist;
+          px += (dx / dist) * push;
+          pz += (dz / dist) * push;
+        } else {
+          // Exatamente em cima da linha: empurra pela normal da parede
+          const len = Math.sqrt(abLenSq);
+          px += (-abz / len) * minDist;
+          pz += (abx / len) * minDist;
+        }
+      }
+    }
+  }
+
+  return { x: px, z: pz };
+}
+
+/** Raio analítico 2D para o Spring-Arm anti-parede na câmera em 3ª pessoa */
+export function raycastSpringArm(
+  ox: number,
+  oz: number,
+  dirX: number,
+  dirZ: number,
+  maxDist: number,
+  segments: SolidSegment2D[],
+  wallBufferM = 0.28,
+): number {
+  let best = maxDist;
+  const dirLen = Math.hypot(dirX, dirZ);
+  if (dirLen < 1e-6) return maxDist;
+  const rx = dirX / dirLen;
+  const rz = dirZ / dirLen;
+
+  for (const s of segments) {
+    const sx = s.bx - s.ax;
+    const sz = s.bz - s.az;
+    const denom = rx * sz - rz * sx;
+    if (Math.abs(denom) < 1e-6) continue;
+
+    const qpx = s.ax - ox;
+    const qpz = s.az - oz;
+    const t = (qpx * sz - qpz * sx) / denom;
+    const u = (qpx * rz - qpz * rx) / denom;
+
+    if (t >= 0 && t < best && u >= 0 && u <= 1) {
+      const safeDist = Math.max(0.35, t - s.halfThickM - wallBufferM);
+      if (safeDist < best) {
+        best = safeDist;
+      }
+    }
+  }
+
+  return Math.min(maxDist, Math.max(0.35, best));
+}
+
+/** Spawn inteligente no centro do maior cômodo fechado */
+export function computeSmartSpawn3D(
+  project: Pick<FloorplanProject, 'rooms'>,
+  centerCm: Point,
+): { x: number; z: number; yaw: number } {
+  if (project.rooms.length === 0) {
+    return { x: 0, z: 0, yaw: 0 };
+  }
+  const largest = [...project.rooms].sort((a, b) => b.areaM2 - a.areaM2)[0];
+  const c = polygonCentroid(largest.polygon);
+  const w = toWorld3D(c, centerCm);
+  return { x: w.x, z: w.z, yaw: 0 };
+}
+
+/** Passo de física independente de FPS para o modo Passear */
+export function stepWalkPhysics(
+  state: WalkState,
+  input: WalkInput,
+  dtRaw: number,
+  segments: SolidSegment2D[],
+): number {
+  const dt = Math.min(0.05, Math.max(0, dtRaw));
+  if (dt === 0) return 0;
+
+  let mx = input.moveX;
+  let mf = input.moveForward;
+  const mag = Math.hypot(mx, mf);
+  if (mag > 1) {
+    mx /= mag;
+    mf /= mag;
+  }
+
+  const speed = (input.run ? RUN_SPEED : WALK_SPEED) * Math.min(1, mag);
+  // yaw = 0 olha para -Z
+  const forwardX = -Math.sin(state.yaw);
+  const forwardZ = -Math.cos(state.yaw);
+  const rightX = Math.cos(state.yaw);
+  const rightZ = -Math.sin(state.yaw);
+
+  const stepSpeed = input.run ? RUN_SPEED : WALK_SPEED;
+  const nextX = state.x + (forwardX * mf + rightX * mx) * stepSpeed * dt;
+  const nextZ = state.z + (forwardZ * mf + rightZ * mx) * stepSpeed * dt;
+
+  if (state.flying) {
+    state.x = nextX;
+    state.z = nextZ;
+    state.vy = 0;
+    state.grounded = false;
+    const vert = (input.jumpPressed ? 1 : 0) - (input.descendPressed ? 1 : 0);
+    state.y = Math.max(0, Math.min(18, state.y + vert * FLY_VERTICAL_SPEED * dt));
+  } else {
+    const resolved = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS_M, segments);
+    state.x = resolved.x;
+    state.z = resolved.z;
+
+    if (input.jumpPressed && state.grounded) {
+      state.vy = JUMP_VELOCITY;
+      state.grounded = false;
+    }
+
+    state.vy -= GRAVITY * dt;
+    state.y += state.vy * dt;
+    if (state.y <= 0) {
+      state.y = 0;
+      state.vy = 0;
+      state.grounded = true;
+    }
+  }
+
+  return speed;
+}
+
+export interface AvatarController {
+  group: THREE.Group;
+  updateAnimation: (speedMps: number, grounded: boolean, elapsed: number, dt: number) => void;
+}
+
+/** Bonequinho arquiteto low-poly articulado estilo Roblox/maquete */
+export function createAvatarMesh(): AvatarController {
+  const group = new THREE.Group();
+  const skinMat = new THREE.MeshStandardMaterial({ color: '#F1CBA9', roughness: 0.72 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: '#1D4E6B', roughness: 0.65 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: '#2F3A44', roughness: 0.78 });
+  const capMat = new THREE.MeshStandardMaterial({ color: '#D95D39', roughness: 0.6 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: '#ECEAE4', roughness: 0.75 });
+
+  const makeBox = (w: number, h: number, d: number, m: THREE.Material) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+
+  // Pernas articuladas no quadril (y = 0.72)
+  const leftLeg = new THREE.Group();
+  leftLeg.position.set(-0.11, 0.72, 0);
+  const llMesh = makeBox(0.16, 0.62, 0.16, pantsMat);
+  llMesh.position.y = -0.31;
+  const lShoe = makeBox(0.17, 0.1, 0.24, shoeMat);
+  lShoe.position.set(0, -0.67, -0.03);
+  leftLeg.add(llMesh, lShoe);
+  group.add(leftLeg);
+
+  const rightLeg = new THREE.Group();
+  rightLeg.position.set(0.11, 0.72, 0);
+  const rlMesh = makeBox(0.16, 0.62, 0.16, pantsMat);
+  rlMesh.position.y = -0.31;
+  const rShoe = makeBox(0.17, 0.1, 0.24, shoeMat);
+  rShoe.position.set(0, -0.67, -0.03);
+  rightLeg.add(rlMesh, rShoe);
+  group.add(rightLeg);
+
+  // Tronco
+  const body = new THREE.Group();
+  const torso = makeBox(0.42, 0.56, 0.24, shirtMat);
+  torso.position.y = 1.0;
+  body.add(torso);
+
+  // Crachá terracota no peito
+  const badge = makeBox(0.12, 0.12, 0.03, capMat);
+  badge.position.set(0.1, 1.1, -0.13);
+  body.add(badge);
+
+  // Braços articulados nos ombros (y = 1.24)
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.29, 1.24, 0);
+  const laMesh = makeBox(0.13, 0.5, 0.13, shirtMat);
+  laMesh.position.y = -0.22;
+  const lHand = makeBox(0.11, 0.11, 0.11, skinMat);
+  lHand.position.y = -0.49;
+  leftArm.add(laMesh, lHand);
+  body.add(leftArm);
+
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.29, 1.24, 0);
+  const raMesh = makeBox(0.13, 0.5, 0.13, shirtMat);
+  raMesh.position.y = -0.22;
+  const rHand = makeBox(0.11, 0.11, 0.11, skinMat);
+  rHand.position.y = -0.49;
+  rightArm.add(raMesh, rHand);
+  body.add(rightArm);
+
+  // Cabeça + boné terracota
+  const head = makeBox(0.32, 0.32, 0.32, skinMat);
+  head.position.y = 1.46;
+  body.add(head);
+
+  const capCrown = makeBox(0.35, 0.12, 0.35, capMat);
+  capCrown.position.y = 1.64;
+  body.add(capCrown);
+
+  const capVisor = makeBox(0.34, 0.04, 0.2, capMat);
+  capVisor.position.set(0, 1.59, -0.2);
+  body.add(capVisor);
+
+  group.add(body);
+
+  let phase = 0;
+
+  return {
+    group,
+    updateAnimation: (speedMps, grounded, elapsed, dt) => {
+      const k = frameEase(0.22, dt);
+      if (speedMps > 0.15 && grounded) {
+        phase += dt * (4.5 + speedMps * 2.2);
+        const swing = Math.sin(phase) * Math.min(0.85, speedMps * 0.17);
+        leftLeg.rotation.x += (swing - leftLeg.rotation.x) * k;
+        rightLeg.rotation.x += (-swing - rightLeg.rotation.x) * k;
+        leftArm.rotation.x += (-swing * 0.85 - leftArm.rotation.x) * k;
+        rightArm.rotation.x += (swing * 0.85 - rightArm.rotation.x) * k;
+        body.position.y += (Math.abs(Math.sin(phase)) * 0.045 - body.position.y) * k;
+      } else if (!grounded) {
+        leftLeg.rotation.x += (0.35 - leftLeg.rotation.x) * k;
+        rightLeg.rotation.x += (-0.28 - rightLeg.rotation.x) * k;
+        leftArm.rotation.x += (-0.6 - leftArm.rotation.x) * k;
+        rightArm.rotation.x += (-0.6 - rightArm.rotation.x) * k;
+      } else {
+        const breathe = Math.sin(elapsed * 2.1) * 0.012;
+        leftLeg.rotation.x += (0 - leftLeg.rotation.x) * k;
+        rightLeg.rotation.x += (0 - rightLeg.rotation.x) * k;
+        leftArm.rotation.x += (0 - leftArm.rotation.x) * k;
+        rightArm.rotation.x += (0 - rightArm.rotation.x) * k;
+        body.position.y += (breathe - body.position.y) * k;
+      }
+    },
+  };
+}
