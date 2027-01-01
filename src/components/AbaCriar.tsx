@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Armchair,
+  Box,
   BrickWall,
   CheckSquare,
   Crosshair,
@@ -21,6 +22,10 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+
+const Maquete3DModal = lazy(
+  () => import('../features/maquete3d/Maquete3DModal'),
+);
 import { FloorplanCanvas } from '../features/canvas/FloorplanCanvas';
 import {
   FurnitureContextBar,
@@ -98,6 +103,8 @@ export function AbaCriar() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [measuresOpen, setMeasuresOpen] = useState(false);
+  const [open3D, setOpen3D] = useState(false);
+  const [empty3DTip, setEmpty3DTip] = useState(false);
   const [hintDismissed, setHintDismissed] = useState(() => {
     try {
       return localStorage.getItem('tracolab-dica-inicial-fechada') === 'sim';
@@ -420,12 +427,36 @@ export function AbaCriar() {
               </button>
             </div>
 
-            <div className="pointer-events-auto flex items-center gap-1.5">
+            <div className="pointer-events-auto flex items-center gap-1">
+              <button
+                id="botao-abrir-3d"
+                type="button"
+                onClick={() => {
+                  if (walls.length === 0) {
+                    setEmpty3DTip(true);
+                    window.setTimeout(() => setEmpty3DTip(false), 3200);
+                  } else {
+                    setEmpty3DTip(false);
+                    setOpen3D(true);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold shadow-sm transition active:scale-95"
+                style={{
+                  backgroundColor: 'var(--primaria)',
+                  borderColor: 'var(--primaria)',
+                  color: 'var(--primaria-texto)',
+                  minBlockSize: '36px',
+                }}
+              >
+                <Box className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>3D</span>
+              </button>
+
               <button
                 id="botao-analisar"
                 type="button"
                 onClick={() => setReviewOpen(true)}
-                className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold shadow-sm transition active:scale-95"
+                className="inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-bold shadow-sm transition active:scale-95"
                 style={{
                   backgroundColor: 'var(--musgo)',
                   borderColor: 'var(--musgo)',
@@ -441,7 +472,7 @@ export function AbaCriar() {
                 id="botao-prancha"
                 type="button"
                 onClick={() => setPrintOpen(true)}
-                className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold shadow-sm transition active:scale-95"
+                className="inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-bold shadow-sm transition active:scale-95"
                 style={{
                   backgroundColor: 'var(--terracota)',
                   borderColor: 'var(--terracota)',
@@ -454,6 +485,16 @@ export function AbaCriar() {
               </button>
             </div>
           </div>
+
+          {empty3DTip && (
+            <div
+              role="status"
+              className="pointer-events-auto card-papel rounded-2xl px-3 py-2 text-xs font-semibold"
+              style={{ color: 'var(--primaria)' }}
+            >
+              Desenhe algumas paredes ou abra uma das 4 casas prontas para ver em 3D!
+            </div>
+          )}
 
           {/* Pílula opcional e recolhível da missão ativa */}
           <MissionPill project={currentProject} />
@@ -667,6 +708,31 @@ export function AbaCriar() {
         open={measuresOpen}
         onOpenChange={setMeasuresOpen}
       />
+
+      {/* Maquete 3D carregada sob demanda */}
+      {open3D && (
+        <Suspense
+          fallback={
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-6 text-center"
+              style={{ backgroundColor: 'var(--bg-app)', color: 'var(--texto)' }}
+            >
+              <div className="card-papel rounded-3xl px-6 py-5">
+                <p className="text-sm font-bold">Preparando maquete 3D...</p>
+                <p className="mt-1 text-xs" style={{ color: 'var(--texto-suave)' }}>
+                  Só um instante.
+                </p>
+              </div>
+            </div>
+          }
+        >
+          <Maquete3DModal
+            project={currentProject}
+            tema={tema}
+            onClose={() => setOpen3D(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
