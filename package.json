@@ -1,7 +1,7 @@
 {
   "name": "tracolab",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/share": "^9.0.3",
+    "@capgo/capacitor-updater": "^9.1.9",
     "@tailwindcss/vite": "^4.3.5",
     "@use-gesture/react": "^10.3.1",
     "idb": "^8.0.4",
@@ -26,6 +32,7 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

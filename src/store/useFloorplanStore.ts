@@ -34,6 +34,7 @@ import {
   salvarUltimoProjetoId,
 } from '../db/localDb';
 import { useDriveSyncStore } from './useDriveSyncStore';
+import { triggerLightImpact } from '../services/nativeFeedback';
 
 const MAX_HISTORY = 50;
 
@@ -275,6 +276,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedOpeningId: null,
         selectedFurnitureId: null,
       });
+      void triggerLightImpact();
       scheduleAutosave(get);
     },
 

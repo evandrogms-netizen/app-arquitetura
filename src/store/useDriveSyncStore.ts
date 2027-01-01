@@ -108,6 +108,13 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
     if (!auth.ok) {
       if (auth.reason === 'not_configured') {
         set({ status: 'nao_configurado', message: '' });
+      } else if (auth.reason === 'native_unsupported') {
+        set({
+          status: 'desconectado',
+          message:
+            auth.message ??
+            'No aplicativo do celular, suas plantas ficam salvas aqui no aparelho e você pode compartilhar a Prancha pelo WhatsApp.',
+        });
       } else if (auth.reason === 'offline') {
         set({
           status: 'offline',

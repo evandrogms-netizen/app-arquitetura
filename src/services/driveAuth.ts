@@ -1,9 +1,15 @@
+import { Capacitor } from '@capacitor/core';
+
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const GSI_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 
 export type DriveAuthResult =
   | { ok: true; accessToken: string; expiresAt: number }
-  | { ok: false; reason: 'not_configured' | 'offline' | 'cancelled' | 'error'; message?: string };
+  | {
+      ok: false;
+      reason: 'not_configured' | 'offline' | 'cancelled' | 'native_unsupported' | 'error';
+      message?: string;
+    };
 
 /**
  * Interface limpa para permitir plugar login nativo/Custom Tabs
@@ -83,6 +89,15 @@ export const webDriveAuthProvider: DriveAuthProvider = {
   },
 
   async requestAccessToken(interactive: boolean): Promise<DriveAuthResult> {
+    if (Capacitor.isNativePlatform()) {
+      return {
+        ok: false,
+        reason: 'native_unsupported',
+        message:
+          'No aplicativo do celular, suas plantas ficam salvas direto no aparelho. Você pode enviar a Prancha pelo botão Compartilhar ou abrir o TraçoLab no navegador para conectar ao Google Drive.',
+      };
+    }
+
     const clientId = getClientId();
     if (!clientId) {
       return { ok: false, reason: 'not_configured' };

@@ -496,12 +496,37 @@ export async function sharePrintSheet(
   style: SheetStyle,
 ): Promise<'shared' | 'downloaded'> {
   const canvas = renderPrintSheetCanvas(project, authorName, style);
+  const fileName = `${slugFileName(project.nome)}.png`;
+
+  // Dentro do aplicativo Android, usa compartilhamento nativo (WhatsApp, galeria, etc.)
+  const { Capacitor } = await import('@capacitor/core');
+  if (Capacitor.isNativePlatform()) {
+    const [{ Filesystem, Directory }, { Share }] = await Promise.all([
+      import('@capacitor/filesystem'),
+      import('@capacitor/share'),
+    ]);
+    const dataUrl = canvas.toDataURL('image/png');
+    const base64Data = dataUrl.split(',')[1] ?? '';
+    const saved = await Filesystem.writeFile({
+      path: fileName,
+      data: base64Data,
+      directory: Directory.Cache,
+    });
+    await Share.share({
+      title: `TraçoLab — ${project.nome}`,
+      text: `Confira a planta criada por ${authorName || 'mim'} no TraçoLab!`,
+      url: saved.uri,
+      dialogTitle: 'Compartilhar prancha',
+    });
+    return 'shared';
+  }
+
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, 'image/png'),
   );
 
   if (blob && typeof navigator !== 'undefined' && navigator.share) {
-    const file = new File([blob], `${slugFileName(project.nome)}.png`, {
+    const file = new File([blob], fileName, {
       type: 'image/png',
     });
     if (navigator.canShare?.({ files: [file] })) {

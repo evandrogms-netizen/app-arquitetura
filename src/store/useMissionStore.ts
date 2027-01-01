@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { triggerLightImpact } from '../services/nativeFeedback';
 
 const CHAVE_COMPLETADAS = 'tracolab-missoes-concluidas';
 const CHAVE_ATIVA = 'tracolab-missao-ativa';
@@ -97,6 +98,7 @@ export const useMissionStore = create<MissionState>((set, get) => ({
     if (current.includes(id)) return;
     const next = [...current, id];
     saveCompleted(next);
+    void triggerLightImpact();
     set({ completedMissionIds: next, justCompletedId: id });
   },
 

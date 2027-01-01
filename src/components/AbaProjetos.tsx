@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { ArrowRight, Award, FolderOpen, LayoutGrid, Plus, Trash2 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { ArrowRight, Award, Download, FolderOpen, LayoutGrid, Plus, Trash2 } from 'lucide-react';
 import { FLOORPLAN_TEMPLATES } from '../data/templates';
 import { TemplatePreviewSvg } from './TemplatePreviewSvg';
 import { DriveBackupCard } from './DriveBackupCard';
@@ -264,6 +265,23 @@ export function AbaProjetos() {
           ))}
         </div>
       </section>
+
+      {!Capacitor.isNativePlatform() && (
+        <div className="pt-1 text-center">
+          <button
+            type="button"
+            onClick={() => {
+              window.location.hash = '';
+              window.location.search = '';
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition active:scale-95"
+            style={{ color: 'var(--primaria)' }}
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Baixar aplicativo no celular</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
