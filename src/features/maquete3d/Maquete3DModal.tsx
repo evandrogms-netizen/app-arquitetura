@@ -10,6 +10,7 @@ import {
   Layers,
   RotateCcw,
   RotateCw,
+  Sun,
   X,
 } from 'lucide-react';
 import {
@@ -17,6 +18,9 @@ import {
   type FloorplanProject,
 } from '../../types/floorplan';
 import { wallLength } from '../canvas/geometry';
+import { computeBrazilSunState } from '../sun/sunMath';
+import { SunControlBar } from '../sun/SunControlBar';
+import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { buildFurnitureMesh } from './furniture3D';
 import {
   cmToMeters,
@@ -73,15 +77,23 @@ export default function Maquete3DModal({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
   const sceneGroupRef = useRef<THREE.Group | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const walkStateRef = useRef({ x: 0, z: 0, yaw: 0 });
   const modeRef = useRef<ViewMode>('maquete');
 
+  const northAngleDeg = useFloorplanStore((s) => s.northAngleDeg);
+  const rotateNorth45 = useFloorplanStore((s) => s.rotateNorth45);
+
   const [mode, setMode] = useState<ViewMode>('maquete');
   const [webglError, setWebglError] = useState(false);
   const [photoMsg, setPhotoMsg] = useState('');
+  const [sunOpen, setSunOpen] = useState(false);
+  const [sunHour, setSunHour] = useState(10);
+  const [sunPlaying, setSunPlaying] = useState(false);
 
   const isDark = tema === 'escuro';
 
@@ -349,6 +361,7 @@ export default function Maquete3DModal({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(isDark ? '#13293D' : '#ECE7DC');
+    sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 140);
     cameraRef.current = camera;
@@ -361,7 +374,7 @@ export default function Maquete3DModal({
     controls.maxDistance = 42;
     controlsRef.current = controls;
 
-    // Iluminação suave preparada para o futuro simulador de Sol (Prompt 8)
+    // Iluminação solar real do Brasil (Hemisfério Sul)
     const ambient = new THREE.HemisphereLight(
       isDark ? '#C8E0F4' : '#FFFDF8',
       isDark ? '#1B3650' : '#C9BFA9',
@@ -382,6 +395,7 @@ export default function Maquete3DModal({
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
     scene.add(sun);
+    sunLightRef.current = sun;
 
     const rootGroup = new THREE.Group();
     scene.add(rootGroup);
@@ -418,11 +432,42 @@ export default function Maquete3DModal({
       scene.clear();
       renderer.dispose();
       rendererRef.current = null;
+      sceneRef.current = null;
+      sunLightRef.current = null;
       sceneGroupRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
     };
   }, [applyCameraForMode, isDark, rebuildHouseGeometry]);
+
+  // Atualiza posição do Sol, cor do céu e sombras em tempo real
+  useEffect(() => {
+    const sun = sunLightRef.current;
+    const scene = sceneRef.current;
+    if (!sun || !scene) return;
+
+    const state = computeBrazilSunState(sunHour, northAngleDeg);
+    const radius = 22;
+    sun.position.set(
+      state.direction3D.x * radius,
+      Math.max(2.5, state.direction3D.y * radius),
+      state.direction3D.z * radius,
+    );
+    sun.color.set(state.lightColor);
+    sun.intensity = isDark ? state.intensity * 0.85 : state.intensity;
+    scene.background = new THREE.Color(
+      isDark ? state.skyColorEscuro : state.skyColorPapel,
+    );
+  }, [isDark, northAngleDeg, sunHour]);
+
+  // Animação suave da passagem do dia (6h -> 18h)
+  useEffect(() => {
+    if (!sunPlaying) return;
+    const id = window.setInterval(() => {
+      setSunHour((prev) => (prev >= 18 ? 6 : Number((prev + 0.1).toFixed(2))));
+    }, 80);
+    return () => window.clearInterval(id);
+  }, [sunPlaying]);
 
   const handleModeChange = (nextMode: ViewMode) => {
     modeRef.current = nextMode;
@@ -514,19 +559,39 @@ export default function Maquete3DModal({
 
         <div className="pointer-events-auto flex items-center gap-1.5">
           {!webglError && (
-            <button
-              id="botao-foto-3d"
-              type="button"
-              onClick={() => void handlePhoto3D()}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-bold shadow-sm transition active:scale-95"
-              style={{
-                backgroundColor: 'var(--terracota)',
-                color: '#FFFFFF',
-              }}
-            >
-              <Camera className="h-4 w-4" aria-hidden="true" />
-              <span>Foto 3D</span>
-            </button>
+            <>
+              <button
+                id="botao-sol-3d"
+                type="button"
+                onClick={() => setSunOpen((prev) => !prev)}
+                aria-pressed={sunOpen}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-2xl border px-3 py-2 text-xs font-bold shadow-sm backdrop-blur-md transition active:scale-95"
+                style={{
+                  backgroundColor: sunOpen
+                    ? '#D95D39'
+                    : 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
+                  borderColor: sunOpen ? '#D95D39' : 'var(--borda)',
+                  color: sunOpen ? '#FFFFFF' : 'var(--terracota)',
+                }}
+              >
+                <Sun className="h-4 w-4" aria-hidden="true" />
+                <span>Sol</span>
+              </button>
+
+              <button
+                id="botao-foto-3d"
+                type="button"
+                onClick={() => void handlePhoto3D()}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-bold shadow-sm transition active:scale-95"
+                style={{
+                  backgroundColor: 'var(--terracota)',
+                  color: '#FFFFFF',
+                }}
+              >
+                <Camera className="h-4 w-4" aria-hidden="true" />
+                <span>Foto 3D</span>
+              </button>
+            </>
           )}
 
           <button
@@ -591,6 +656,17 @@ export default function Maquete3DModal({
           style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}
         >
           <div className="mx-auto flex max-w-md flex-col gap-2">
+            {sunOpen && (
+              <SunControlBar
+                hour={sunHour}
+                northAngleDeg={northAngleDeg}
+                playing={sunPlaying}
+                onHourChange={setSunHour}
+                onTogglePlay={() => setSunPlaying((p) => !p)}
+                onRotateNorth={rotateNorth45}
+              />
+            )}
+
             {/* Controles grandes para caminhar no modo Passear */}
             {mode === 'passear' && (
               <div className="grid grid-cols-4 gap-1.5">

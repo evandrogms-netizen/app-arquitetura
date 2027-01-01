@@ -38,6 +38,7 @@ import { ArchitectReviewDrawer } from '../features/canvas/ArchitectReviewDrawer'
 import { PrintSheetModal } from '../features/canvas/PrintSheetModal';
 import { QuickMeasuresDrawer } from '../features/canvas/QuickMeasuresDrawer';
 import { MissionPill } from '../features/canvas/MissionPill';
+import { SunControlBar } from '../features/sun/SunControlBar';
 import { formatAreaM2, getFloorplanBounds } from '../features/canvas/geometry';
 import { analyzeFloorplan } from '../services/architectRules';
 import { useAppStore } from '../store/useAppStore';
@@ -64,6 +65,8 @@ export function AbaCriar() {
   const criadoEm = useFloorplanStore((s) => s.criadoEm);
   const origem = useFloorplanStore((s) => s.origem);
   const heightCm = useFloorplanStore((s) => s.heightCm);
+  const northAngleDeg = useFloorplanStore((s) => s.northAngleDeg);
+  const rotateNorth45 = useFloorplanStore((s) => s.rotateNorth45);
   const setNome = useFloorplanStore((s) => s.setNome);
   const rooms = useFloorplanStore((s) => s.rooms);
   const walls = useFloorplanStore((s) => s.walls);
@@ -105,6 +108,17 @@ export function AbaCriar() {
   const [measuresOpen, setMeasuresOpen] = useState(false);
   const [open3D, setOpen3D] = useState(false);
   const [empty3DTip, setEmpty3DTip] = useState(false);
+  const [sunEnabled, setSunEnabled] = useState(false);
+  const [sunHour, setSunHour] = useState(10);
+  const [sunPlaying, setSunPlaying] = useState(false);
+
+  useEffect(() => {
+    if (!sunPlaying) return;
+    const id = window.setInterval(() => {
+      setSunHour((prev) => (prev >= 18 ? 6 : Number((prev + 0.1).toFixed(2))));
+    }, 90);
+    return () => window.clearInterval(id);
+  }, [sunPlaying]);
   const [hintDismissed, setHintDismissed] = useState(() => {
     try {
       return localStorage.getItem('tracolab-dica-inicial-fechada') === 'sim';
@@ -149,6 +163,7 @@ export function AbaCriar() {
       atualizadoEm: new Date().toISOString(),
       origem,
       heightCm,
+      northAngleDeg,
       walls,
       openings,
       rooms,
@@ -157,7 +172,7 @@ export function AbaCriar() {
       comprimentoM: Number((bounds.heightCm / 100).toFixed(2)),
       areaTotalM2: Number(areaTotal.toFixed(2)),
     };
-  }, [areaTotal, criadoEm, furniture, heightCm, nome, openings, origem, projectId, rooms, walls]);
+  }, [areaTotal, criadoEm, furniture, heightCm, nome, northAngleDeg, openings, origem, projectId, rooms, walls]);
 
   const reviewResult = useMemo(
     () => (reviewOpen ? analyzeFloorplan(currentProject) : null),
@@ -181,7 +196,12 @@ export function AbaCriar() {
       }}
     >
       {/* Prancheta 2D em tela cheia */}
-      <FloorplanCanvas tema={tema} onViewportApiReady={handleViewportReady} />
+      <FloorplanCanvas
+        tema={tema}
+        sunEnabled={sunEnabled}
+        sunHour={sunHour}
+        onViewportApiReady={handleViewportReady}
+      />
 
       {/* Controles flutuantes superiores (compactos e claros) */}
       <div
@@ -425,6 +445,32 @@ export function AbaCriar() {
               >
                 <HelpCircle className="h-4 w-4" aria-hidden="true" />
               </button>
+
+              <button
+                id="botao-sol-2d"
+                type="button"
+                onClick={() => {
+                  setSunEnabled((prev) => {
+                    if (prev) setSunPlaying(false);
+                    return !prev;
+                  });
+                }}
+                aria-pressed={sunEnabled}
+                aria-label="Ligar simulador de sol"
+                title="Simulador de sol"
+                className="inline-flex h-9 items-center gap-1 rounded-xl border px-2 text-[11px] font-bold shadow-sm backdrop-blur-md transition active:scale-95"
+                style={{
+                  backgroundColor: sunEnabled
+                    ? '#D95D39'
+                    : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                  borderColor: sunEnabled ? '#D95D39' : 'var(--borda)',
+                  color: sunEnabled ? '#FFFFFF' : 'var(--terracota)',
+                  minBlockSize: '36px',
+                }}
+              >
+                <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Sol</span>
+              </button>
             </div>
 
             <div className="pointer-events-auto flex items-center gap-1">
@@ -494,6 +540,19 @@ export function AbaCriar() {
             >
               Desenhe algumas paredes ou abra uma das 4 casas prontas para ver em 3D!
             </div>
+          )}
+
+          {/* Simulador de Sol 2D */}
+          {sunEnabled && (
+            <SunControlBar
+              compact
+              hour={sunHour}
+              northAngleDeg={northAngleDeg}
+              playing={sunPlaying}
+              onHourChange={setSunHour}
+              onTogglePlay={() => setSunPlaying((p) => !p)}
+              onRotateNorth={rotateNorth45}
+            />
           )}
 
           {/* Pílula opcional e recolhível da missão ativa */}

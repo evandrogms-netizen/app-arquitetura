@@ -40,6 +40,7 @@ import {
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { TouchLoupe } from './TouchLoupe';
 import { FurnitureShape } from './FurnitureShapes';
+import { analyzeWindowSunlight } from '../sun/sunMath';
 
 const MIN_SCALE = 0.22;
 const MAX_SCALE = 2.4;
@@ -47,6 +48,8 @@ const DEFAULT_SCALE = 0.58;
 
 interface FloorplanCanvasProps {
   tema: 'papel' | 'escuro';
+  sunEnabled?: boolean;
+  sunHour?: number;
   onViewportApiReady?: (api: {
     zoomIn: () => void;
     zoomOut: () => void;
@@ -104,7 +107,12 @@ function getWallSegmentsWithOpenings(
   return segments;
 }
 
-export function FloorplanCanvas({ tema, onViewportApiReady }: FloorplanCanvasProps) {
+export function FloorplanCanvas({
+  tema,
+  sunEnabled = false,
+  sunHour = 10,
+  onViewportApiReady,
+}: FloorplanCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 390, height: 640 });
   const [stagePos, setStagePos] = useState({ x: 80, y: 180 });
@@ -115,6 +123,7 @@ export function FloorplanCanvas({ tema, onViewportApiReady }: FloorplanCanvasPro
   const lastPanPosRef = useRef<Point | null>(null);
 
   const projectId = useFloorplanStore((s) => s.projectId);
+  const northAngleDeg = useFloorplanStore((s) => s.northAngleDeg);
   const walls = useFloorplanStore((s) => s.walls);
   const openings = useFloorplanStore((s) => s.openings);
   const rooms = useFloorplanStore((s) => s.rooms);
@@ -715,6 +724,30 @@ export function FloorplanCanvas({ tema, onViewportApiReady }: FloorplanCanvasPro
 
         {/* Camada 2: Cômodos preenchidos */}
         <Layer listening={false}>{rooms.map(renderRoom)}</Layer>
+
+        {/* Camada 2.2: Feixes dourados de sol entrando pelas janelas */}
+        {sunEnabled && (
+          <Layer listening={false}>
+            {analyzeWindowSunlight(walls, openings, sunHour, northAngleDeg).map((beam) => (
+              <Line
+                key={beam.openingId}
+                points={[
+                  beam.p1.x,
+                  beam.p1.y,
+                  beam.p2.x,
+                  beam.p2.y,
+                  beam.p3.x,
+                  beam.p3.y,
+                  beam.p4.x,
+                  beam.p4.y,
+                ]}
+                closed
+                fill={isDark ? '#FFD166' : '#F4B942'}
+                opacity={0.18 + beam.strength * 0.24}
+              />
+            ))}
+          </Layer>
+        )}
 
         {/* Camada 2.5: Móveis e itens de área externa em escala real */}
         <Layer listening={activeTool === 'mover'}>

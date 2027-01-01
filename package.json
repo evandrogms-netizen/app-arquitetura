@@ -19,6 +19,7 @@
     "@capgo/capacitor-updater": "^8.54.13",
     "@tailwindcss/vite": "^4.3.5",
     "@use-gesture/react": "^10.3.1",
+    "gifenc": "^1.0.3",
     "idb": "^8.0.4",
     "jspdf": "^4.2.1",
     "konva": "^10.14.0",

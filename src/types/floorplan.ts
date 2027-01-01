@@ -93,6 +93,7 @@ export interface FloorplanProject {
   areaTotalM2: number;
   driveFileId?: string;
   lastSyncedAt?: string;
+  northAngleDeg?: number;
 }
 
 export const ROOM_KIND_LABELS: Record<RoomKind, string> = {

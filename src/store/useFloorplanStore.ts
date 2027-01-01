@@ -92,6 +92,7 @@ interface FloorplanState {
   criadoEm: string;
   origem: FloorplanProject['origem'];
   heightCm: number;
+  northAngleDeg: number;
   walls: Wall[];
   openings: Opening[];
   rooms: Room[];
@@ -114,6 +115,7 @@ interface FloorplanState {
   setActiveTool: (tool: ToolId) => void;
   toggleDimensions: () => void;
   setNome: (nome: string) => void;
+  rotateNorth45: () => void;
   clearSelection: () => void;
   selectWall: (id: string | null) => void;
   selectOpening: (id: string | null) => void;
@@ -179,6 +181,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
     criadoEm: new Date().toISOString(),
     origem: 'livre',
     heightCm: DEFAULT_WALL_HEIGHT_CM,
+    northAngleDeg: 0,
     walls: [],
     openings: [],
     rooms: [],
@@ -209,6 +212,10 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
     toggleDimensions: () => set((s) => ({ showDimensions: !s.showDimensions })),
     setNome: (nome) => {
       set({ nome });
+      scheduleAutosave(get);
+    },
+    rotateNorth45: () => {
+      set((s) => ({ northAngleDeg: (s.northAngleDeg + 45) % 360 }));
       scheduleAutosave(get);
     },
     clearSelection: () =>
@@ -658,6 +665,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         atualizadoEm: now,
         origem: s.origem,
         heightCm: s.heightCm,
+        northAngleDeg: s.northAngleDeg,
         walls: s.walls,
         openings: s.openings,
         rooms: s.rooms,

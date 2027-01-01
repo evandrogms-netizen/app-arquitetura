@@ -59,6 +59,7 @@ export function normalizeProject(raw: StoredProject): FloorplanProject {
       criadoEm: raw.criadoEm ?? raw.atualizadoEm,
       driveFileId: raw.driveFileId,
       lastSyncedAt: raw.lastSyncedAt,
+      northAngleDeg: typeof raw.northAngleDeg === 'number' ? raw.northAngleDeg : 0,
     };
   }
 
