@@ -1,6 +1,10 @@
 import { create } from 'zustand';
-import type { AbaId, ProjetoLocal, TemaId } from '../types/app';
-import { listarProjetosLocais, removerProjetoLocal, salvarProjetoLocal } from '../lib/db';
+import type { AbaId, TemaId } from '../types/app';
+import type { FloorplanProject } from '../types/floorplan';
+import {
+  listarProjetosLocais,
+  removerProjetoLocal,
+} from '../db/localDb';
 
 const CHAVE_TEMA = 'tracolab-tema';
 const CHAVE_APELIDO = 'tracolab-apelido';
@@ -40,10 +44,7 @@ interface AppState {
   apelido: string;
   mostrarBoasVindas: boolean;
   editandoApelido: boolean;
-  rascunhoNome: string;
-  rascunhoLarguraM: number;
-  rascunhoComprimentoM: number;
-  projetos: ProjetoLocal[];
+  projetos: FloorplanProject[];
   carregandoProjetos: boolean;
 
   setAbaAtiva: (aba: AbaId) => void;
@@ -52,9 +53,7 @@ interface AppState {
   pularBoasVindas: () => void;
   abrirEdicaoApelido: () => void;
   fecharEdicaoApelido: () => void;
-  definirRascunho: (nome: string, larguraM: number, comprimentoM: number) => void;
   carregarProjetos: () => Promise<void>;
-  salvarRascunhoAtual: (origem?: ProjetoLocal['origem']) => Promise<ProjetoLocal | null>;
   excluirProjeto: (id: string) => Promise<void>;
 }
 
@@ -68,9 +67,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   apelido: apelidoInicial,
   mostrarBoasVindas: !boasVindasFeita,
   editandoApelido: false,
-  rascunhoNome: 'Rascunho livre',
-  rascunhoLarguraM: 8,
-  rascunhoComprimentoM: 6,
   projetos: [],
   carregandoProjetos: false,
 
@@ -102,14 +98,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   abrirEdicaoApelido: () => set({ editandoApelido: true }),
   fecharEdicaoApelido: () => set({ editandoApelido: false }),
 
-  definirRascunho: (nome, larguraM, comprimentoM) =>
-    set({
-      rascunhoNome: nome,
-      rascunhoLarguraM: larguraM,
-      rascunhoComprimentoM: comprimentoM,
-      abaAtiva: 'criar',
-    }),
-
   carregarProjetos: async () => {
     set({ carregandoProjetos: true });
     try {
@@ -120,33 +108,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  salvarRascunhoAtual: async (origem = 'livre') => {
-    const { rascunhoNome, rascunhoLarguraM, rascunhoComprimentoM } = get();
-    const novo: ProjetoLocal = {
-      id: `proj-${Date.now()}`,
-      nome: rascunhoNome.trim() || 'Rascunho sem nome',
-      larguraM: rascunhoLarguraM,
-      comprimentoM: rascunhoComprimentoM,
-      atualizadoEm: new Date().toISOString(),
-      origem,
-    };
-    try {
-      await salvarProjetoLocal(novo);
-      const projetos = await listarProjetosLocais();
-      set({ projetos });
-      return novo;
-    } catch {
-      return null;
-    }
-  },
-
   excluirProjeto: async (id) => {
     try {
       await removerProjetoLocal(id);
       const projetos = await listarProjetosLocais();
       set({ projetos });
     } catch {
-      // Ignora erro local silenciosamente nesta etapa.
+      // Ignora erro local silenciosamente.
     }
   },
 }));

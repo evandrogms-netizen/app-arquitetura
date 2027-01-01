@@ -1,0 +1,328 @@
+import {
+  ArrowLeftRight,
+  Minus,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  FLOOR_MATERIAL_INFO,
+  OPENING_TYPE_LABELS,
+  ROOM_KIND_LABELS,
+  WALL_COLOR_SWATCHES,
+  type FloorMaterial,
+  type Opening,
+  type Room,
+  type RoomKind,
+  type Wall,
+} from '../../types/floorplan';
+import { formatAreaM2, formatMeters, wallLength } from './geometry';
+
+const ROOM_KINDS = Object.keys(ROOM_KIND_LABELS) as RoomKind[];
+const FLOOR_MATERIALS = Object.keys(FLOOR_MATERIAL_INFO) as FloorMaterial[];
+
+interface OpeningBarProps {
+  opening: Opening;
+  onFlip: () => void;
+  onResize: (deltaCm: number) => void;
+  onCycleType: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+}
+
+export function OpeningContextBar({
+  opening,
+  onFlip,
+  onResize,
+  onCycleType,
+  onDelete,
+  onClose,
+}: OpeningBarProps) {
+  return (
+    <div
+      role="region"
+      aria-label="Controles da porta ou janela"
+      className="card-papel rounded-2xl p-2.5"
+    >
+      <div className="mb-2 flex items-center justify-between gap-2 px-1">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-bold" style={{ color: 'var(--primaria)' }}>
+            {OPENING_TYPE_LABELS[opening.type]}
+          </span>
+          <span
+            className="numero-medida rounded-md px-2 py-0.5 text-[11px] font-bold"
+            style={{ backgroundColor: 'var(--bg-app)', color: 'var(--texto)' }}
+          >
+            {formatMeters(opening.widthCm)}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar controles da abertura"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl"
+          style={{ color: 'var(--texto-suave)' }}
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-5 gap-1.5">
+        <button
+          type="button"
+          id="acao-inverter-abertura"
+          onClick={onFlip}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+          style={{ borderColor: 'var(--borda)', backgroundColor: 'var(--bg-app)' }}
+        >
+          <ArrowLeftRight className="h-4 w-4" style={{ color: 'var(--primaria)' }} aria-hidden="true" />
+          <span>Inverter</span>
+        </button>
+
+        <button
+          type="button"
+          id="acao-diminuir-abertura"
+          onClick={() => onResize(-10)}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+          style={{ borderColor: 'var(--borda)', backgroundColor: 'var(--bg-app)' }}
+        >
+          <Minus className="h-4 w-4" aria-hidden="true" />
+          <span className="numero-medida">-10 cm</span>
+        </button>
+
+        <button
+          type="button"
+          id="acao-aumentar-abertura"
+          onClick={() => onResize(10)}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+          style={{ borderColor: 'var(--borda)', backgroundColor: 'var(--bg-app)' }}
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span className="numero-medida">+10 cm</span>
+        </button>
+
+        <button
+          type="button"
+          id="acao-trocar-tipo-abertura"
+          onClick={onCycleType}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+          style={{ borderColor: 'var(--borda)', backgroundColor: 'var(--bg-app)' }}
+        >
+          <RefreshCw className="h-4 w-4" style={{ color: 'var(--musgo)' }} aria-hidden="true" />
+          <span>Tipo</span>
+        </button>
+
+        <button
+          type="button"
+          id="acao-apagar-abertura"
+          onClick={onDelete}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+          style={{
+            borderColor: 'color-mix(in srgb, var(--terracota) 35%, transparent)',
+            backgroundColor: 'var(--terracota-suave)',
+            color: 'var(--terracota)',
+          }}
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          <span>Apagar</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface RoomBarProps {
+  room: Room;
+  tema: 'papel' | 'escuro';
+  onUpdate: (updates: Partial<Pick<Room, 'name' | 'kind' | 'floorMaterial' | 'wallColor'>>) => void;
+  onClose: () => void;
+}
+
+export function RoomContextBar({
+  room,
+  tema,
+  onUpdate,
+  onClose,
+}: RoomBarProps) {
+  return (
+    <div
+      role="region"
+      aria-label="Personalizar cômodo"
+      className="card-papel max-h-[44vh] overflow-y-auto rounded-2xl p-3"
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <label htmlFor="nome-comodo" className="sr-only">
+            Nome do cômodo
+          </label>
+          <input
+            id="nome-comodo"
+            type="text"
+            value={room.name}
+            maxLength={24}
+            onChange={(e) => onUpdate({ name: e.target.value })}
+            className="w-full rounded-xl border px-2.5 py-1.5 text-xs font-bold outline-none"
+            style={{
+              backgroundColor: 'var(--bg-app)',
+              borderColor: 'var(--borda)',
+              color: 'var(--texto)',
+            }}
+          />
+        </div>
+        <span
+          className="numero-medida shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold"
+          style={{ backgroundColor: 'var(--musgo-suave)', color: 'var(--musgo)' }}
+        >
+          {formatAreaM2(room.areaM2)}
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar controles do cômodo"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+          style={{ color: 'var(--texto-suave)' }}
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Tipo de ambiente */}
+      <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--texto-suave)' }}>
+        Ambiente
+      </p>
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {ROOM_KINDS.map((kind) => {
+          const active = room.kind === kind;
+          return (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => onUpdate({ kind })}
+              className="rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95"
+              style={{
+                backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
+                borderColor: active ? 'var(--primaria)' : 'var(--borda)',
+                color: active ? 'var(--primaria-texto)' : 'var(--texto)',
+              }}
+            >
+              {ROOM_KIND_LABELS[kind]}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Piso / área externa */}
+      <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--texto-suave)' }}>
+        Piso ou área externa
+      </p>
+      <div className="mb-3 grid grid-cols-4 gap-1.5">
+        {FLOOR_MATERIALS.map((mat) => {
+          const info = FLOOR_MATERIAL_INFO[mat];
+          const active = room.floorMaterial === mat;
+          const swatchColor = tema === 'escuro' ? info.fillEscuro : info.fillPapel;
+          return (
+            <button
+              key={mat}
+              type="button"
+              onClick={() => onUpdate({ floorMaterial: mat })}
+              className="flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl border p-1.5 text-center transition active:scale-95"
+              style={{
+                borderColor: active ? 'var(--primaria)' : 'var(--borda)',
+                backgroundColor: active ? 'var(--primaria-suave)' : 'var(--bg-app)',
+              }}
+            >
+              <span
+                className="h-4 w-7 rounded border"
+                style={{ backgroundColor: swatchColor, borderColor: 'var(--borda-forte)' }}
+                aria-hidden="true"
+              />
+              <span className="text-[10px] leading-tight font-semibold">{info.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Cor das paredes do cômodo */}
+      <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--texto-suave)' }}>
+        Cor das paredes
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {WALL_COLOR_SWATCHES.map((swatch) => {
+          const active = room.wallColor.toLowerCase() === swatch.hex.toLowerCase();
+          return (
+            <button
+              key={swatch.id}
+              type="button"
+              onClick={() => onUpdate({ wallColor: swatch.hex })}
+              aria-label={`Cor de parede ${swatch.label}`}
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full border-2 transition active:scale-95"
+              style={{
+                borderColor: active ? 'var(--terracota)' : 'var(--borda)',
+                backgroundColor: 'var(--bg-app)',
+              }}
+            >
+              <span
+                className="h-7 w-7 rounded-full border"
+                style={{ backgroundColor: swatch.hex, borderColor: 'rgba(0,0,0,0.18)' }}
+                aria-hidden="true"
+              />
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+interface WallBarProps {
+  wall: Wall;
+  onDelete: () => void;
+  onClose: () => void;
+}
+
+export function WallContextBar({ wall, onDelete, onClose }: WallBarProps) {
+  return (
+    <div
+      role="region"
+      aria-label="Controles da parede"
+      className="card-papel flex items-center justify-between gap-2 rounded-2xl px-3 py-2"
+    >
+      <div className="flex items-center gap-2">
+        <span className="text-xs font-bold" style={{ color: 'var(--primaria)' }}>
+          Parede
+        </span>
+        <span
+          className="numero-medida rounded-md px-2 py-0.5 text-xs font-bold"
+          style={{ backgroundColor: 'var(--bg-app)', color: 'var(--texto)' }}
+        >
+          {formatMeters(wallLength(wall))}
+        </span>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onDelete}
+          className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold active:scale-95"
+          style={{
+            backgroundColor: 'var(--terracota-suave)',
+            color: 'var(--terracota)',
+          }}
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Apagar</span>
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar seleção da parede"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl"
+          style={{ color: 'var(--texto-suave)' }}
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}

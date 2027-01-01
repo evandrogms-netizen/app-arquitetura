@@ -1,0 +1,592 @@
+import { create } from 'zustand';
+import {
+  DEFAULT_DOOR_WIDTH_CM,
+  DEFAULT_SLIDING_DOOR_WIDTH_CM,
+  DEFAULT_WALL_HEIGHT_CM,
+  DEFAULT_WALL_THICKNESS_CM,
+  DEFAULT_WINDOW_WIDTH_CM,
+  type FloorMaterial,
+  type FloorplanProject,
+  type FurnitureItem,
+  type Opening,
+  type OpeningType,
+  type Point,
+  type Room,
+  type RoomKind,
+  type ToolId,
+  type Wall,
+  ROOM_KIND_LABELS,
+} from '../types/floorplan';
+import {
+  buildRectangularWalls,
+  detectRooms,
+  distance,
+  getFloorplanBounds,
+  snapEndpointToWalls,
+  wallLength,
+} from '../features/canvas/geometry';
+import {
+  buscarProjetoLocal,
+  obterUltimoProjetoId,
+  salvarProjetoLocal,
+  salvarUltimoProjetoId,
+} from '../db/localDb';
+
+const MAX_HISTORY = 50;
+
+interface HistorySnapshot {
+  walls: Wall[];
+  openings: Opening[];
+  rooms: Room[];
+  furniture: FurnitureItem[];
+}
+
+function cloneSnapshot(state: HistorySnapshot): HistorySnapshot {
+  return {
+    walls: state.walls.map((w) => ({
+      ...w,
+      start: { ...w.start },
+      end: { ...w.end },
+    })),
+    openings: state.openings.map((o) => ({ ...o })),
+    rooms: state.rooms.map((r) => ({
+      ...r,
+      polygon: r.polygon.map((p) => ({ ...p })),
+    })),
+    furniture: state.furniture.map((f) => ({ ...f })),
+  };
+}
+
+let autosaveTimer: number | null = null;
+
+function scheduleAutosave(getState: () => FloorplanState) {
+  if (autosaveTimer !== null) {
+    window.clearTimeout(autosaveTimer);
+  }
+  getState().setSaveStatus('salvando');
+  autosaveTimer = window.setTimeout(async () => {
+    autosaveTimer = null;
+    await getState().saveNow();
+  }, 350);
+}
+
+function computeSummary(walls: Wall[], rooms: Room[]) {
+  const bounds = getFloorplanBounds(walls);
+  const areaTotalM2 = Number(
+    rooms.reduce((sum, r) => sum + r.areaM2, 0).toFixed(2),
+  );
+  return {
+    larguraM: Number((bounds.widthCm / 100).toFixed(2)),
+    comprimentoM: Number((bounds.heightCm / 100).toFixed(2)),
+    areaTotalM2,
+  };
+}
+
+interface FloorplanState {
+  projectId: string;
+  nome: string;
+  criadoEm: string;
+  origem: FloorplanProject['origem'];
+  heightCm: number;
+  walls: Wall[];
+  openings: Opening[];
+  rooms: Room[];
+  furniture: FurnitureItem[];
+
+  activeTool: ToolId;
+  showDimensions: boolean;
+  selectedWallId: string | null;
+  selectedOpeningId: string | null;
+  selectedRoomId: string | null;
+
+  past: HistorySnapshot[];
+  future: HistorySnapshot[];
+  hydrated: boolean;
+  saveStatus: 'salvo' | 'salvando' | 'pronto';
+  lastSavedAt: string | null;
+
+  setSaveStatus: (status: FloorplanState['saveStatus']) => void;
+  setActiveTool: (tool: ToolId) => void;
+  toggleDimensions: () => void;
+  setNome: (nome: string) => void;
+  clearSelection: () => void;
+  selectWall: (id: string | null) => void;
+  selectOpening: (id: string | null) => void;
+  selectRoom: (id: string | null) => void;
+
+  addWall: (rawStart: Point, rawEnd: Point) => void;
+  deleteWall: (wallId: string) => void;
+  setWallColorForRoom: (roomId: string, color: string) => void;
+
+  addOpeningOnWall: (wallId: string, offsetCm: number, type?: OpeningType) => Opening | null;
+  flipOpening: (openingId: string) => void;
+  resizeOpening: (openingId: string, deltaCm: number) => void;
+  cycleOpeningType: (openingId: string) => void;
+  deleteOpening: (openingId: string) => void;
+
+  updateRoom: (
+    roomId: string,
+    updates: Partial<Pick<Room, 'name' | 'kind' | 'floorMaterial' | 'wallColor'>>,
+  ) => void;
+
+  undo: () => void;
+  redo: () => void;
+
+  hydrateLastProject: () => Promise<void>;
+  saveNow: () => Promise<FloorplanProject | null>;
+  createNewProject: (nome?: string) => void;
+  openProject: (project: FloorplanProject) => void;
+  createFromTemplate: (
+    nome: string,
+    larguraM: number,
+    comprimentoM: number,
+    origem: 'modelo' | 'missao',
+  ) => void;
+}
+
+function makeProjectId() {
+  return `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export const useFloorplanStore = create<FloorplanState>((set, get) => {
+  const pushHistory = () => {
+    const s = get();
+    const snapshot = cloneSnapshot(s);
+    const nextPast = [...s.past, snapshot];
+    if (nextPast.length > MAX_HISTORY) {
+      nextPast.shift();
+    }
+    return { past: nextPast, future: [] as HistorySnapshot[] };
+  };
+
+  return {
+    projectId: makeProjectId(),
+    nome: 'Minha prancheta',
+    criadoEm: new Date().toISOString(),
+    origem: 'livre',
+    heightCm: DEFAULT_WALL_HEIGHT_CM,
+    walls: [],
+    openings: [],
+    rooms: [],
+    furniture: [],
+
+    activeTool: 'parede',
+    showDimensions: true,
+    selectedWallId: null,
+    selectedOpeningId: null,
+    selectedRoomId: null,
+
+    past: [],
+    future: [],
+    hydrated: false,
+    saveStatus: 'pronto',
+    lastSavedAt: null,
+
+    setSaveStatus: (saveStatus) => set({ saveStatus }),
+    setActiveTool: (activeTool) =>
+      set({
+        activeTool,
+        selectedWallId: null,
+        selectedOpeningId: activeTool === 'abertura' ? get().selectedOpeningId : null,
+        selectedRoomId: activeTool === 'pintar' ? get().selectedRoomId : null,
+      }),
+    toggleDimensions: () => set((s) => ({ showDimensions: !s.showDimensions })),
+    setNome: (nome) => {
+      set({ nome });
+      scheduleAutosave(get);
+    },
+    clearSelection: () =>
+      set({ selectedWallId: null, selectedOpeningId: null, selectedRoomId: null }),
+    selectWall: (id) =>
+      set({ selectedWallId: id, selectedOpeningId: null, selectedRoomId: null }),
+    selectOpening: (id) =>
+      set({ selectedOpeningId: id, selectedWallId: null, selectedRoomId: null }),
+    selectRoom: (id) =>
+      set({ selectedRoomId: id, selectedWallId: null, selectedOpeningId: null }),
+
+    addWall: (rawStart, rawEnd) => {
+      const s = get();
+      const startSnap = snapEndpointToWalls(rawStart, s.walls);
+      const endSnap = snapEndpointToWalls(rawEnd, s.walls);
+      if (distance(startSnap.point, endSnap.point) < 20) {
+        return;
+      }
+
+      const history = pushHistory();
+      const newWall: Wall = {
+        id: `wall-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        start: startSnap.point,
+        end: endSnap.point,
+        thicknessCm: DEFAULT_WALL_THICKNESS_CM,
+        heightCm: s.heightCm,
+        color: '#2B2D2F',
+      };
+
+      const nextWalls = [...s.walls, newWall];
+      const nextRooms = detectRooms(nextWalls, s.rooms);
+
+      set({
+        ...history,
+        walls: nextWalls,
+        rooms: nextRooms,
+        selectedWallId: null,
+        selectedOpeningId: null,
+      });
+      scheduleAutosave(get);
+    },
+
+    deleteWall: (wallId) => {
+      const s = get();
+      const history = pushHistory();
+      const nextWalls = s.walls.filter((w) => w.id !== wallId);
+      const nextOpenings = s.openings.filter((o) => o.wallId !== wallId);
+      const nextRooms = detectRooms(nextWalls, s.rooms);
+      set({
+        ...history,
+        walls: nextWalls,
+        openings: nextOpenings,
+        rooms: nextRooms,
+        selectedWallId: null,
+      });
+      scheduleAutosave(get);
+    },
+
+    setWallColorForRoom: (roomId, color) => {
+      const s = get();
+      const room = s.rooms.find((r) => r.id === roomId);
+      if (!room) return;
+      const history = pushHistory();
+      const nextRooms = s.rooms.map((r) =>
+        r.id === roomId ? { ...r, wallColor: color } : r,
+      );
+      set({ ...history, rooms: nextRooms });
+      scheduleAutosave(get);
+    },
+
+    addOpeningOnWall: (wallId, offsetCm, type = 'porta') => {
+      const s = get();
+      const wall = s.walls.find((w) => w.id === wallId);
+      if (!wall) return null;
+
+      const len = wallLength(wall);
+      if (len < 60) return null;
+
+      const defaultWidth =
+        type === 'janela'
+          ? DEFAULT_WINDOW_WIDTH_CM
+          : type === 'porta-correr'
+            ? DEFAULT_SLIDING_DOOR_WIDTH_CM
+            : DEFAULT_DOOR_WIDTH_CM;
+      const widthCm = Math.min(defaultWidth, Math.max(50, Math.floor((len - 20) / 10) * 10));
+      const margin = widthCm / 2 + 10;
+      const clampedOffset = Math.max(
+        margin,
+        Math.min(len - margin, Math.round(offsetCm / 10) * 10),
+      );
+
+      const history = pushHistory();
+      const newOpening: Opening = {
+        id: `op-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        wallId,
+        type,
+        offsetCm: clampedOffset,
+        widthCm,
+        heightCm: type === 'janela' ? 120 : 210,
+        swingSide: 1,
+        hingeSide: 1,
+      };
+
+      set({
+        ...history,
+        openings: [...s.openings, newOpening],
+        selectedOpeningId: newOpening.id,
+        selectedRoomId: null,
+        selectedWallId: null,
+      });
+      scheduleAutosave(get);
+      return newOpening;
+    },
+
+    flipOpening: (openingId) => {
+      const s = get();
+      const opening = s.openings.find((o) => o.id === openingId);
+      if (!opening) return;
+      const history = pushHistory();
+      const nextOpenings = s.openings.map((o) => {
+        if (o.id !== openingId) return o;
+        if (o.type === 'porta') {
+          // Alterna entre as 4 combinações de lado/dobradiça ao tocar em Inverter
+          if (o.swingSide === 1 && o.hingeSide === 1) {
+            return { ...o, swingSide: -1 as const, hingeSide: 1 as const };
+          }
+          if (o.swingSide === -1 && o.hingeSide === 1) {
+            return { ...o, swingSide: -1 as const, hingeSide: -1 as const };
+          }
+          if (o.swingSide === -1 && o.hingeSide === -1) {
+            return { ...o, swingSide: 1 as const, hingeSide: -1 as const };
+          }
+          return { ...o, swingSide: 1 as const, hingeSide: 1 as const };
+        }
+        return { ...o, swingSide: (o.swingSide === 1 ? -1 : 1) as 1 | -1 };
+      });
+      set({ ...history, openings: nextOpenings });
+      scheduleAutosave(get);
+    },
+
+    resizeOpening: (openingId, deltaCm) => {
+      const s = get();
+      const opening = s.openings.find((o) => o.id === openingId);
+      if (!opening) return;
+      const wall = s.walls.find((w) => w.id === opening.wallId);
+      if (!wall) return;
+
+      const maxWidth = Math.max(60, Math.floor((wallLength(wall) - 20) / 10) * 10);
+      const nextWidth = Math.max(50, Math.min(maxWidth, opening.widthCm + deltaCm));
+      if (nextWidth === opening.widthCm) return;
+
+      const margin = nextWidth / 2 + 10;
+      const nextOffset = Math.max(
+        margin,
+        Math.min(wallLength(wall) - margin, opening.offsetCm),
+      );
+
+      const history = pushHistory();
+      set({
+        ...history,
+        openings: s.openings.map((o) =>
+          o.id === openingId
+            ? { ...o, widthCm: nextWidth, offsetCm: nextOffset }
+            : o,
+        ),
+      });
+      scheduleAutosave(get);
+    },
+
+    cycleOpeningType: (openingId) => {
+      const s = get();
+      const opening = s.openings.find((o) => o.id === openingId);
+      if (!opening) return;
+      const order: OpeningType[] = ['porta', 'porta-correr', 'janela'];
+      const nextType = order[(order.indexOf(opening.type) + 1) % order.length];
+      const history = pushHistory();
+      set({
+        ...history,
+        openings: s.openings.map((o) =>
+          o.id === openingId
+            ? {
+                ...o,
+                type: nextType,
+                heightCm: nextType === 'janela' ? 120 : 210,
+              }
+            : o,
+        ),
+      });
+      scheduleAutosave(get);
+    },
+
+    deleteOpening: (openingId) => {
+      const s = get();
+      const history = pushHistory();
+      set({
+        ...history,
+        openings: s.openings.filter((o) => o.id !== openingId),
+        selectedOpeningId: null,
+      });
+      scheduleAutosave(get);
+    },
+
+    updateRoom: (roomId, updates) => {
+      const s = get();
+      const history = pushHistory();
+      const nextRooms = s.rooms.map((r) => {
+        if (r.id !== roomId) return r;
+        const nextKind: RoomKind = updates.kind ?? r.kind;
+        const nextName =
+          updates.name !== undefined
+            ? updates.name
+            : updates.kind
+              ? ROOM_KIND_LABELS[nextKind]
+              : r.name;
+        const nextFloor: FloorMaterial = updates.floorMaterial ?? r.floorMaterial;
+        const nextWallColor = updates.wallColor ?? r.wallColor;
+        return {
+          ...r,
+          kind: nextKind,
+          name: nextName,
+          floorMaterial: nextFloor,
+          wallColor: nextWallColor,
+        };
+      });
+      set({ ...history, rooms: nextRooms });
+      scheduleAutosave(get);
+    },
+
+    undo: () => {
+      const s = get();
+      if (s.past.length === 0) return;
+      const previous = s.past[s.past.length - 1];
+      const nextPast = s.past.slice(0, -1);
+      const currentSnap = cloneSnapshot(s);
+      set({
+        ...cloneSnapshot(previous),
+        past: nextPast,
+        future: [currentSnap, ...s.future].slice(0, MAX_HISTORY),
+        selectedOpeningId: null,
+        selectedWallId: null,
+      });
+      scheduleAutosave(get);
+    },
+
+    redo: () => {
+      const s = get();
+      if (s.future.length === 0) return;
+      const next = s.future[0];
+      const nextFuture = s.future.slice(1);
+      const currentSnap = cloneSnapshot(s);
+      set({
+        ...cloneSnapshot(next),
+        past: [...s.past, currentSnap].slice(-MAX_HISTORY),
+        future: nextFuture,
+        selectedOpeningId: null,
+        selectedWallId: null,
+      });
+      scheduleAutosave(get);
+    },
+
+    hydrateLastProject: async () => {
+      if (get().hydrated) return;
+      try {
+        const lastId = await obterUltimoProjetoId();
+        if (lastId) {
+          const project = await buscarProjetoLocal(lastId);
+          if (project) {
+            set({
+              projectId: project.id,
+              nome: project.nome,
+              criadoEm: project.criadoEm,
+              origem: project.origem,
+              heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
+              walls: project.walls,
+              openings: project.openings,
+              rooms: project.rooms,
+              furniture: project.furniture ?? [],
+              past: [],
+              future: [],
+              hydrated: true,
+              saveStatus: 'salvo',
+              lastSavedAt: project.atualizadoEm,
+            });
+            return;
+          }
+        }
+      } catch {
+        // Segue com prancheta nova se houver erro de leitura local.
+      }
+      set({ hydrated: true, saveStatus: 'pronto' });
+    },
+
+    saveNow: async () => {
+      const s = get();
+      const summary = computeSummary(s.walls, s.rooms);
+      const now = new Date().toISOString();
+      const project: FloorplanProject = {
+        id: s.projectId,
+        nome: s.nome.trim() || 'Minha prancheta',
+        criadoEm: s.criadoEm,
+        atualizadoEm: now,
+        origem: s.origem,
+        heightCm: s.heightCm,
+        walls: s.walls,
+        openings: s.openings,
+        rooms: s.rooms,
+        furniture: s.furniture,
+        larguraM: summary.larguraM,
+        comprimentoM: summary.comprimentoM,
+        areaTotalM2: summary.areaTotalM2,
+      };
+      try {
+        await salvarProjetoLocal(project);
+        await salvarUltimoProjetoId(project.id);
+        set({ saveStatus: 'salvo', lastSavedAt: now });
+        return project;
+      } catch {
+        set({ saveStatus: 'pronto' });
+        return null;
+      }
+    },
+
+    createNewProject: (nome = 'Nova prancheta') => {
+      const now = new Date().toISOString();
+      const id = makeProjectId();
+      set({
+        projectId: id,
+        nome,
+        criadoEm: now,
+        origem: 'livre',
+        heightCm: DEFAULT_WALL_HEIGHT_CM,
+        walls: [],
+        openings: [],
+        rooms: [],
+        furniture: [],
+        past: [],
+        future: [],
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        activeTool: 'parede',
+        saveStatus: 'pronto',
+      });
+      void get().saveNow();
+    },
+
+    openProject: (project) => {
+      set({
+        projectId: project.id,
+        nome: project.nome,
+        criadoEm: project.criadoEm,
+        origem: project.origem,
+        heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
+        walls: project.walls ?? [],
+        openings: project.openings ?? [],
+        rooms: project.rooms ?? [],
+        furniture: project.furniture ?? [],
+        past: [],
+        future: [],
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        saveStatus: 'salvo',
+        lastSavedAt: project.atualizadoEm,
+      });
+      void salvarUltimoProjetoId(project.id);
+    },
+
+    createFromTemplate: (nome, larguraM, comprimentoM, origem) => {
+      const widthCm = Math.round(larguraM * 100);
+      const lengthCm = Math.round(comprimentoM * 100);
+      const walls = buildRectangularWalls(widthCm, lengthCm, 0, 0, '#2B2D2F');
+      const rooms = detectRooms(walls);
+      const now = new Date().toISOString();
+      const id = makeProjectId();
+
+      set({
+        projectId: id,
+        nome,
+        criadoEm: now,
+        origem,
+        heightCm: DEFAULT_WALL_HEIGHT_CM,
+        walls,
+        openings: [],
+        rooms,
+        furniture: [],
+        past: [],
+        future: [],
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        activeTool: 'parede',
+      });
+      void get().saveNow();
+    },
+  };
+});

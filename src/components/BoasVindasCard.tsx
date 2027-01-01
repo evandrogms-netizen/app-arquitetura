@@ -113,6 +113,24 @@ export function BoasVindasCard() {
                 color: 'var(--texto)',
               }}
             />
+            <div className="mt-2.5 flex items-center gap-2">
+              <button
+                id="botao-rapido-azer"
+                type="button"
+                onClick={() => salvarApelido('Azer')}
+                className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-bold transition active:scale-[0.97]"
+                style={{
+                  backgroundColor: 'var(--primaria-suave)',
+                  borderColor: 'color-mix(in srgb, var(--primaria) 30%, transparent)',
+                  color: 'var(--primaria)',
+                }}
+              >
+                <span>Usar “Azer”</span>
+              </button>
+              <span className="text-[11px]" style={{ color: 'var(--texto-suave)' }}>
+                Toque rápido ou digite outro nome
+              </span>
+            </div>
             <p className="mt-2 text-xs" style={{ color: 'var(--texto-suave)' }}>
               Esse nome fica só neste celular e pode ser alterado quando quiser.
             </p>

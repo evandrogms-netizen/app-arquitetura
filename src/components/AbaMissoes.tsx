@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { ArrowRight, ChevronDown, ChevronUp, Lightbulb, Sparkles } from 'lucide-react';
 import { MISSOES_CRIATIVAS } from '../data/conteudo';
 import { useAppStore } from '../store/useAppStore';
+import { useFloorplanStore } from '../store/useFloorplanStore';
 
 export function AbaMissoes() {
-  const definirRascunho = useAppStore((s) => s.definirRascunho);
+  const setAbaAtiva = useAppStore((s) => s.setAbaAtiva);
+  const createFromTemplate = useFloorplanStore((s) => s.createFromTemplate);
   const [abertaId, setAbertaId] = useState<string | null>(MISSOES_CRIATIVAS[0].id);
 
   return (
@@ -102,13 +104,15 @@ export function AbaMissoes() {
 
                   <button
                     type="button"
-                    onClick={() =>
-                      definirRascunho(
+                    onClick={() => {
+                      createFromTemplate(
                         missao.titulo,
                         missao.larguraM,
                         missao.comprimentoM,
-                      )
-                    }
+                        'missao',
+                      );
+                      setAbaAtiva('criar');
+                    }}
                     className="mt-3.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition active:scale-[0.98]"
                     style={{
                       backgroundColor: 'var(--primaria)',
