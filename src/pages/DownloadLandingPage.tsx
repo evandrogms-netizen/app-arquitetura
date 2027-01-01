@@ -189,7 +189,7 @@ export function DownloadLandingPage({ onOpenWebApp }: DownloadLandingPageProps) 
             className="mt-2.5 max-w-lg text-sm leading-relaxed sm:text-base"
             style={{ color: 'var(--texto-suave)' }}
           >
-            Um aplicativo gratuito, leve e feito sob medida para o Azer aprender arquitetura criando — direto no celular e sem precisar de internet.
+            Um aplicativo gratuito, leve e feito sob medida para jovens arquitetos aprenderem arquitetura criando — direto no celular e sem precisar de internet.
           </p>
         </header>
 

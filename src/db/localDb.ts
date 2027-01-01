@@ -60,6 +60,7 @@ export function normalizeProject(raw: StoredProject): FloorplanProject {
       driveFileId: raw.driveFileId,
       lastSyncedAt: raw.lastSyncedAt,
       northAngleDeg: typeof raw.northAngleDeg === 'number' ? raw.northAngleDeg : 0,
+      roof: raw.roof,
     };
   }
 

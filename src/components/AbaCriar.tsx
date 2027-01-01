@@ -47,9 +47,12 @@ import { analyzeFloorplan } from '../services/architectRules';
 import { useAppStore } from '../store/useAppStore';
 import { useFloorplanStore } from '../store/useFloorplanStore';
 import {
+  getOpeningSpec,
+  OPENING_CATALOG,
+  OPENING_GROUPS,
   OPENING_TYPE_LABELS,
   type FloorplanProject,
-  type OpeningType,
+  type OpeningGroup,
   type Point,
 } from '../types/floorplan';
 
@@ -74,6 +77,7 @@ export function AbaCriar() {
   const origem = useFloorplanStore((s) => s.origem);
   const heightCm = useFloorplanStore((s) => s.heightCm);
   const northAngleDeg = useFloorplanStore((s) => s.northAngleDeg);
+  const roof = useFloorplanStore((s) => s.roof);
   const rotateNorth45 = useFloorplanStore((s) => s.rotateNorth45);
   const setNome = useFloorplanStore((s) => s.setNome);
   const rooms = useFloorplanStore((s) => s.rooms);
@@ -112,6 +116,9 @@ export function AbaCriar() {
   const createNewProject = useFloorplanStore((s) => s.createNewProject);
 
   const viewportRef = useRef<ViewportApi | null>(null);
+  const [openingGroup, setOpeningGroup] = useState<OpeningGroup>(() =>
+    getOpeningSpec(openingPlacementType).group,
+  );
   const [moreOpen, setMoreOpen] = useState(false);
   const [newSheetModalOpen, setNewSheetModalOpen] = useState(false);
   const [renameModalOpen, setRenameModalOpen] = useState(false);
@@ -196,6 +203,7 @@ export function AbaCriar() {
       origem,
       heightCm,
       northAngleDeg,
+      roof,
       walls,
       openings,
       rooms,
@@ -204,7 +212,7 @@ export function AbaCriar() {
       comprimentoM: Number((bounds.heightCm / 100).toFixed(2)),
       areaTotalM2: Number(areaTotal.toFixed(2)),
     };
-  }, [areaTotal, criadoEm, furniture, heightCm, nome, northAngleDeg, openings, origem, projectId, rooms, walls]);
+  }, [areaTotal, criadoEm, furniture, heightCm, nome, northAngleDeg, openings, origem, projectId, roof, rooms, walls]);
 
   const reviewResult = useMemo(
     () => (reviewOpen ? analyzeFloorplan(currentProject) : null),
@@ -588,7 +596,7 @@ export function AbaCriar() {
             </div>
           )}
 
-          {/* Sub-modo de Portas e Janelas */}
+          {/* Sub-modo de Portas, Janelas e Portões (menu compacto de 2 níveis) */}
           {!hasSelection && activeTool === 'abertura' && (
             <div
               className="pointer-events-auto card-papel rounded-2xl p-2"
@@ -596,13 +604,35 @@ export function AbaCriar() {
               aria-label="Escolher tipo de abertura"
             >
               <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'porta', label: 'Porta' },
-                    { id: 'porta-correr', label: 'De correr' },
-                    { id: 'janela', label: 'Janela' },
-                  ] as Array<{ id: OpeningType; label: string }>
-                ).map((item) => {
+                {OPENING_GROUPS.map((grp) => {
+                  const active = openingGroup === grp.id;
+                  return (
+                    <button
+                      key={grp.id}
+                      id={`grupo-abertura-${grp.id}`}
+                      type="button"
+                      onClick={() => {
+                        setOpeningGroup(grp.id);
+                        const first = OPENING_CATALOG.find((o) => o.group === grp.id);
+                        if (first && getOpeningSpec(openingPlacementType).group !== grp.id) {
+                          setOpeningPlacementType(first.id);
+                        }
+                      }}
+                      aria-pressed={active}
+                      className="min-h-[38px] rounded-xl px-2 text-xs font-bold transition active:scale-95"
+                      style={{
+                        backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
+                        color: active ? 'var(--primaria-texto)' : 'var(--texto)',
+                      }}
+                    >
+                      {grp.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-0.5">
+                {OPENING_CATALOG.filter((o) => o.group === openingGroup).map((item) => {
                   const active = openingPlacementType === item.id;
                   return (
                     <button
@@ -611,13 +641,15 @@ export function AbaCriar() {
                       type="button"
                       onClick={() => setOpeningPlacementType(item.id)}
                       aria-pressed={active}
-                      className="min-h-[40px] rounded-xl px-2 text-xs font-bold transition active:scale-95"
+                      className="shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition active:scale-95"
                       style={{
-                        backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
-                        color: active ? 'var(--primaria-texto)' : 'var(--texto)',
+                        backgroundColor: active ? 'var(--primaria-suave)' : 'var(--bg-app)',
+                        borderColor: active ? 'var(--primaria)' : 'var(--borda)',
+                        color: active ? 'var(--primaria)' : 'var(--texto)',
+                        minBlockSize: '34px',
                       }}
                     >
-                      {item.label}
+                      {item.shortLabel}
                     </button>
                   );
                 })}
@@ -642,10 +674,10 @@ export function AbaCriar() {
                 </div>
               ) : (
                 <p
-                  className="mt-1.5 text-center text-[11px] font-medium"
+                  className="mt-1 text-center text-[11px] font-medium"
                   style={{ color: 'var(--primaria)' }}
                 >
-                  Toque em qualquer parede destacada em azul para encaixar uma{' '}
+                  Toque em qualquer parede azul para encaixar:{' '}
                   <strong>{OPENING_TYPE_LABELS[openingPlacementType]}</strong>
                 </p>
               )}

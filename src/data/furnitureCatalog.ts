@@ -118,33 +118,10 @@ export const FURNITURE_CATEGORIES: FurnitureCategory[] = [
   'coberturas',
 ];
 
-/** 24 cores harmônicas para móveis, veículos, tapetes e áreas externas */
-export const FURNITURE_COLOR_SWATCHES = [
-  { id: 'carvalho', label: 'Carvalho claro', hex: '#D8BA92' },
-  { id: 'nogueira', label: 'Nogueira', hex: '#8F6A4A' },
-  { id: 'mel', label: 'Madeira mel', hex: '#C68E53' },
-  { id: 'ebano', label: 'Marrom escuro', hex: '#4F3A2D' },
-  { id: 'linho', label: 'Linho areia', hex: '#DED7CB' },
-  { id: 'branco-gelo', label: 'Branco gelo', hex: '#F3F1EC' },
-  { id: 'cinza-claro', label: 'Cinza nuvem', hex: '#C8CFD6' },
-  { id: 'grafite', label: 'Grafite', hex: '#454C54' },
-  { id: 'preto-fosco', label: 'Preto fosco', hex: '#262A2E' },
-  { id: 'azul-petroleo', label: 'Azul sereno', hex: '#5D8AA8' },
-  { id: 'azul-tecnico', label: 'Azul técnico', hex: '#1D4E6B' },
-  { id: 'azul-piscina', label: 'Azul água', hex: '#69BFE0' },
-  { id: 'turquesa', label: 'Turquesa', hex: '#4BA3A3' },
-  { id: 'verde-folha', label: 'Verde folha', hex: '#639B6D' },
-  { id: 'verde-musgo', label: 'Verde musgo', hex: '#3E7B5B' },
-  { id: 'verde-salvia', label: 'Verde sálvia', hex: '#8AA88E' },
-  { id: 'amarelo-ipe', label: 'Amarelo sol', hex: '#E5B94C' },
-  { id: 'laranja-suave', label: 'Âmbar', hex: '#D98C4A' },
-  { id: 'terracota', label: 'Terracota', hex: '#D97B5D' },
-  { id: 'vermelho-tijolo', label: 'Vermelho', hex: '#C14A42' },
-  { id: 'rosa-antigo', label: 'Rosa antigo', hex: '#C98A92' },
-  { id: 'lavanda', label: 'Lavanda', hex: '#9E8FBF' },
-  { id: 'creme', label: 'Creme', hex: '#EAE0CD' },
-  { id: 'prata', label: 'Prata metálico', hex: '#AEB8C2' },
-] as const;
+import { ARCHITECTURAL_COLOR_SWATCHES } from '../types/floorplan';
+
+/** 24 cores harmônicas compartilhadas com paredes e elementos arquitetônicos */
+export const FURNITURE_COLOR_SWATCHES = ARCHITECTURAL_COLOR_SWATCHES;
 
 type CatalogTuple = readonly [
   id: string,

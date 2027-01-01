@@ -37,3 +37,11 @@ Você tem duas opções fáceis:
   Abra a aba **Projetos → Backup no Google Drive**, toque em **Ativar com link da família**, cole o link e o código, e pronto!
 
 A partir daí, cada desenho do Azer é guardado automaticamente na pasta **`TraçoLab - Plantas`** — mesmo quando ele fecha o app ou fica sem internet (envia sozinho quando o Wi-Fi voltar).
+
+---
+
+> **Importante se os amigos do Azer usarem o mesmo link ou aplicativo:**
+>
+> **NÃO** coloque o link do Google Drive nos *Secrets* do GitHub. Em vez disso, use apenas a **Opção B** (colar o link e o código da família **dentro do aplicativo no celular do Azer**).
+>
+> Assim, cada amigo salva seus desenhos de forma 100% isolada no próprio celular (e pode trocar plantas enviando o arquivo pela aba **Projetos → Exportar arquivo**), enquanto só o celular do Azer envia backup para o Drive de 5 TB da família.

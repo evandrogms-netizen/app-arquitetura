@@ -4,6 +4,7 @@ import {
   Copy,
   Minus,
   Palette,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCw,
@@ -160,7 +161,14 @@ export function RoomContextBar({
       className="card-papel rounded-2xl p-2.5"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
+        <div
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border px-2.5"
+          style={{
+            backgroundColor: 'var(--bg-app)',
+            borderColor: 'var(--borda)',
+          }}
+        >
+          <Pencil className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--primaria)' }} aria-hidden="true" />
           <label htmlFor="nome-comodo" className="sr-only">
             Nome do cômodo
           </label>
@@ -169,15 +177,25 @@ export function RoomContextBar({
             type="text"
             value={room.name}
             maxLength={24}
+            placeholder="Nome do cômodo"
             onChange={(e) => onUpdate({ name: e.target.value })}
-            className="w-full rounded-xl border px-2.5 py-1.5 text-xs font-bold outline-none"
+            className="w-full bg-transparent py-1.5 text-xs font-bold outline-none"
             style={{
-              backgroundColor: 'var(--bg-app)',
-              borderColor: 'var(--borda)',
               color: 'var(--texto)',
-              minBlockSize: '40px',
+              minBlockSize: '38px',
             }}
           />
+          {room.name && (
+            <button
+              type="button"
+              onClick={() => onUpdate({ name: '' })}
+              aria-label="Limpar nome do cômodo"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+              style={{ color: 'var(--texto-suave)' }}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
         <span
           className="numero-medida shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold"
@@ -232,7 +250,7 @@ export function RoomContextBar({
       </div>
 
       {tab === 'ambiente' && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pr-0.5">
           {ROOM_KINDS.map((kind) => {
             const active = room.kind === kind;
             return (
@@ -240,7 +258,7 @@ export function RoomContextBar({
                 key={kind}
                 type="button"
                 onClick={() => onUpdate({ kind })}
-                className="min-h-[38px] rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95"
+                className="min-h-[36px] rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition active:scale-95"
                 style={{
                   backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
                   borderColor: active ? 'var(--primaria)' : 'var(--borda)',
@@ -255,7 +273,7 @@ export function RoomContextBar({
       )}
 
       {tab === 'piso' && (
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid max-h-40 grid-cols-4 gap-1.5 overflow-y-auto pr-0.5">
           {FLOOR_MATERIALS.map((mat) => {
             const info = FLOOR_MATERIAL_INFO[mat];
             const active = room.floorMaterial === mat;
@@ -285,10 +303,10 @@ export function RoomContextBar({
 
       {tab === 'paredes' && (
         <div>
-          <p className="mb-2 text-[11px] font-medium" style={{ color: 'var(--texto-suave)' }}>
-            Escolha a cor das paredes deste cômodo:
+          <p className="mb-1.5 text-[11px] font-medium" style={{ color: 'var(--texto-suave)' }}>
+            Escolha a cor das paredes deste cômodo (24 cores):
           </p>
-          <div className="flex flex-wrap justify-between gap-1.5">
+          <div className="grid max-h-40 grid-cols-6 gap-1.5 overflow-y-auto pr-0.5">
             {WALL_COLOR_SWATCHES.map((swatch) => {
               const active = room.wallColor.toLowerCase() === swatch.hex.toLowerCase();
               return (
@@ -298,18 +316,18 @@ export function RoomContextBar({
                   type="button"
                   onClick={() => onUpdate({ wallColor: swatch.hex })}
                   aria-label={`Cor de parede ${swatch.label}`}
-                  className="flex min-h-[48px] flex-1 basis-[30%] flex-col items-center justify-center gap-1 rounded-xl border p-1.5 transition active:scale-95"
+                  title={swatch.label}
+                  className="flex h-11 items-center justify-center rounded-xl border-2 transition active:scale-95"
                   style={{
                     borderColor: active ? 'var(--terracota)' : 'var(--borda)',
                     backgroundColor: active ? 'var(--terracota-suave)' : 'var(--bg-app)',
                   }}
                 >
                   <span
-                    className="h-5 w-5 rounded-full border"
+                    className="h-6 w-6 rounded-full border"
                     style={{ backgroundColor: swatch.hex, borderColor: 'rgba(0,0,0,0.2)' }}
                     aria-hidden="true"
                   />
-                  <span className="text-[10px] leading-tight font-semibold">{swatch.label}</span>
                 </button>
               );
             })}
@@ -425,7 +443,7 @@ export function FurnitureContextBar({
       </div>
 
       {showColors && (
-        <div className="mb-2.5 flex flex-wrap justify-between gap-1.5 rounded-xl border p-2" style={{ backgroundColor: 'var(--bg-app)', borderColor: 'var(--borda)' }}>
+        <div className="mb-2.5 grid max-h-36 grid-cols-6 gap-1.5 overflow-y-auto rounded-xl border p-2" style={{ backgroundColor: 'var(--bg-app)', borderColor: 'var(--borda)' }}>
           {FURNITURE_COLOR_SWATCHES.map((sw) => {
             const active = item.color?.toLowerCase() === sw.hex.toLowerCase();
             return (
@@ -433,15 +451,16 @@ export function FurnitureContextBar({
                 key={sw.id}
                 type="button"
                 aria-label={`Cor ${sw.label}`}
+                title={sw.label}
                 onClick={() => onChangeColor(sw.hex)}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-full border-2 transition active:scale-95"
+                className="flex h-10 items-center justify-center rounded-xl border-2 transition active:scale-95"
                 style={{
                   borderColor: active ? 'var(--terracota)' : 'var(--borda)',
                   backgroundColor: 'var(--bg-superficie)',
                 }}
               >
                 <span
-                  className="h-7 w-7 rounded-full border"
+                  className="h-6 w-6 rounded-full border"
                   style={{ backgroundColor: sw.hex, borderColor: 'rgba(0,0,0,0.18)' }}
                   aria-hidden="true"
                 />

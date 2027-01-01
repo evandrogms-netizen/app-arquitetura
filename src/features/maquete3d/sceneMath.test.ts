@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cmToMeters,
   computeProjectBoundingSphere,
+  computeRoofFootprint,
   getProjectCenterCm,
   HALF_WALL_HEIGHT_CM,
   sliceWallIntoSolidBoxes,
@@ -90,6 +91,13 @@ describe('sceneMath — Conversão 2D para 3D', () => {
       expect(sphere.radius).toBeGreaterThan(2);
       expect(sphere.widthM).toBeGreaterThan(2);
       expect(sphere.depthM).toBeGreaterThan(2);
+
+      const roofFp = computeRoofFootprint(tpl.project.walls, tpl.project.rooms, 40);
+      expect(roofFp).not.toBeNull();
+      expect(roofFp!.overhangCm).toBe(40);
+      expect(roofFp!.widthCm).toBeGreaterThan(100);
     }
+
+    expect(computeRoofFootprint([], [])).toBeNull();
   });
 });
