@@ -1,14 +1,18 @@
 import { useEffect } from 'react';
-import { ArrowRight, FolderOpen, LayoutGrid, Plus, Trash2 } from 'lucide-react';
-import { PLANTAS_MODELO } from '../data/conteudo';
+import { ArrowRight, Award, FolderOpen, LayoutGrid, Plus, Trash2 } from 'lucide-react';
+import { FLOORPLAN_TEMPLATES } from '../data/templates';
+import { TemplatePreviewSvg } from './TemplatePreviewSvg';
+import { formatAreaM2 } from '../features/canvas/geometry';
 import { useAppStore } from '../store/useAppStore';
 import { useFloorplanStore } from '../store/useFloorplanStore';
+import { getArchitectRank, useMissionStore } from '../store/useMissionStore';
 
 function formatarMetros(valor: number): string {
   return valor.toFixed(1).replace('.', ',');
 }
 
 export function AbaProjetos() {
+  const tema = useAppStore((s) => s.tema);
   const projetos = useAppStore((s) => s.projetos);
   const carregandoProjetos = useAppStore((s) => s.carregandoProjetos);
   const carregarProjetos = useAppStore((s) => s.carregarProjetos);
@@ -16,8 +20,11 @@ export function AbaProjetos() {
   const setAbaAtiva = useAppStore((s) => s.setAbaAtiva);
 
   const openProject = useFloorplanStore((s) => s.openProject);
-  const createFromTemplate = useFloorplanStore((s) => s.createFromTemplate);
+  const openTemplateCopy = useFloorplanStore((s) => s.openTemplateCopy);
   const createNewProject = useFloorplanStore((s) => s.createNewProject);
+
+  const completedMissionIds = useMissionStore((s) => s.completedMissionIds);
+  const rank = getArchitectRank(completedMissionIds.length);
 
   useEffect(() => {
     void carregarProjetos();
@@ -30,6 +37,34 @@ export function AbaProjetos() {
 
   return (
     <div className="flex flex-col gap-5 pb-4">
+      {/* Selo discreto da Patente */}
+      <div
+        className="card-papel flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5"
+      >
+        <div className="flex items-center gap-2.5">
+          <span
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+            style={{ backgroundColor: 'var(--musgo-suave)', color: 'var(--musgo)' }}
+            aria-hidden="true"
+          >
+            <Award className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--texto-suave)' }}>
+              Sua patente
+            </p>
+            <p className="text-sm font-bold">{rank.title}</p>
+          </div>
+        </div>
+        <span
+          className="numero-medida rounded-full px-2.5 py-1 text-[11px] font-bold"
+          style={{ backgroundColor: 'var(--primaria-suave)', color: 'var(--primaria)' }}
+        >
+          {completedMissionIds.length}/8 missões
+        </span>
+      </div>
+
+      {/* Projetos salvos localmente */}
       <section aria-labelledby="titulo-salvos">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -91,7 +126,7 @@ export function AbaProjetos() {
               return (
                 <li
                   key={proj.id}
-                  className="card-papel flex items-center justify-between gap-2 rounded-2xl p-3.5"
+                  className="card-papel flex items-center justify-between gap-2 rounded-2xl p-3"
                 >
                   <button
                     type="button"
@@ -100,12 +135,20 @@ export function AbaProjetos() {
                       setAbaAtiva('criar');
                     }}
                     aria-label={`Abrir ${proj.nome}`}
-                    className="min-w-0 flex-1 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   >
-                    <p className="truncate text-sm font-bold">{proj.nome}</p>
-                    <p className="numero-medida mt-0.5 text-xs" style={{ color: 'var(--texto-suave)' }}>
-                      {detalhe}
-                    </p>
+                    <div
+                      className="h-12 w-14 shrink-0 overflow-hidden rounded-xl border p-1"
+                      style={{ backgroundColor: 'var(--bg-prancheta)', borderColor: 'var(--borda)' }}
+                    >
+                      <TemplatePreviewSvg project={proj} tema={tema} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold">{proj.nome}</p>
+                      <p className="numero-medida mt-0.5 text-[11px]" style={{ color: 'var(--texto-suave)' }}>
+                        {detalhe}
+                      </p>
+                    </div>
                   </button>
 
                   <button
@@ -124,25 +167,32 @@ export function AbaProjetos() {
         )}
       </section>
 
+      {/* 4 Plantas Modelo Completas */}
       <section aria-labelledby="titulo-modelos">
         <div className="mb-2.5 flex items-center gap-2">
           <LayoutGrid className="h-4 w-4" style={{ color: 'var(--primaria)' }} aria-hidden="true" />
           <h2 id="titulo-modelos" className="text-base font-bold">
-            4 plantas modelo
+            4 plantas modelo completas
           </h2>
         </div>
         <p className="mb-3 text-xs leading-relaxed" style={{ color: 'var(--texto-suave)' }}>
-          Escolha um ponto de partida para já abrir o contorno na prancheta.
+          Casas e quartos reais com paredes, portas, janelas e móveis prontos para você mexer à vontade.
         </p>
 
-        <div className="flex flex-col gap-3">
-          {PLANTAS_MODELO.map((modelo) => {
-            const area = modelo.larguraM * modelo.comprimentoM;
-            return (
-              <article key={modelo.id} className="card-papel rounded-2xl p-4">
+        <div className="flex flex-col gap-3.5">
+          {FLOORPLAN_TEMPLATES.map((modelo) => (
+            <article key={modelo.id} className="card-papel overflow-hidden rounded-2xl">
+              <div
+                className="flex h-36 w-full items-center justify-center border-b p-2"
+                style={{ backgroundColor: 'var(--bg-prancheta)', borderColor: 'var(--borda)' }}
+              >
+                <TemplatePreviewSvg project={modelo.project} tema={tema} />
+              </div>
+
+              <div className="p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-sm font-bold">{modelo.nome}</h3>
+                    <h3 className="text-sm font-bold leading-snug">{modelo.nome}</h3>
                     <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--texto-suave)' }}>
                       {modelo.resumo}
                     </p>
@@ -164,10 +214,10 @@ export function AbaProjetos() {
                   </span>
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {modelo.comodos.map((comodo) => (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {modelo.tags.map((tag) => (
                     <span
-                      key={comodo}
+                      key={tag}
                       className="rounded-lg px-2 py-0.5 text-[11px] font-medium"
                       style={{
                         backgroundColor: 'var(--bg-app)',
@@ -175,7 +225,7 @@ export function AbaProjetos() {
                         border: '1px solid var(--borda)',
                       }}
                     >
-                      {comodo}
+                      {tag}
                     </span>
                   ))}
                 </div>
@@ -184,29 +234,30 @@ export function AbaProjetos() {
                   className="mt-3.5 flex items-center justify-between gap-2 border-t pt-3"
                   style={{ borderColor: 'var(--borda)' }}
                 >
-                  <p className="numero-medida text-xs font-semibold" style={{ color: 'var(--primaria)' }}>
-                    {formatarMetros(modelo.larguraM)} × {formatarMetros(modelo.comprimentoM)} m · {formatarMetros(area)} m²
+                  <p className="numero-medida text-xs font-bold" style={{ color: 'var(--primaria)' }}>
+                    {formatAreaM2(modelo.project.areaTotalM2)} · {modelo.project.furniture.length} móveis
                   </p>
 
                   <button
+                    id={`abrir-${modelo.id}`}
                     type="button"
                     onClick={() => {
-                      createFromTemplate(modelo.nome, modelo.larguraM, modelo.comprimentoM, 'modelo');
+                      openTemplateCopy(modelo.project);
                       setAbaAtiva('criar');
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold transition active:scale-[0.97]"
+                    className="inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-bold transition active:scale-[0.97]"
                     style={{
-                      backgroundColor: 'var(--primaria-suave)',
-                      color: 'var(--primaria)',
+                      backgroundColor: 'var(--primaria)',
+                      color: 'var(--primaria-texto)',
                     }}
                   >
-                    <span>Abrir</span>
+                    <span>Abrir e modificar</span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
-              </article>
-            );
-          })}
+              </div>
+            </article>
+          ))}
         </div>
       </section>
     </div>

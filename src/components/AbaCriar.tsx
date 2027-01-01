@@ -8,6 +8,8 @@ import {
   FileImage,
   FilePlus2,
   Hand,
+  HelpCircle,
+  LayoutGrid,
   Moon,
   Paintbrush,
   Redo2,
@@ -15,6 +17,7 @@ import {
   Stamp,
   Sun,
   Undo2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -28,6 +31,8 @@ import {
 import { FurnitureDrawer } from '../features/canvas/FurnitureDrawer';
 import { ArchitectReviewDrawer } from '../features/canvas/ArchitectReviewDrawer';
 import { PrintSheetModal } from '../features/canvas/PrintSheetModal';
+import { QuickMeasuresDrawer } from '../features/canvas/QuickMeasuresDrawer';
+import { MissionPill } from '../features/canvas/MissionPill';
 import { formatAreaM2, getFloorplanBounds } from '../features/canvas/geometry';
 import { analyzeFloorplan } from '../services/architectRules';
 import { useAppStore } from '../store/useAppStore';
@@ -44,6 +49,8 @@ interface ViewportApi {
 export function AbaCriar() {
   const tema = useAppStore((s) => s.tema);
   const apelido = useAppStore((s) => s.apelido);
+  const projetos = useAppStore((s) => s.projetos);
+  const setAbaAtiva = useAppStore((s) => s.setAbaAtiva);
   const alternarTema = useAppStore((s) => s.alternarTema);
   const abrirEdicaoApelido = useAppStore((s) => s.abrirEdicaoApelido);
 
@@ -90,6 +97,23 @@ export function AbaCriar() {
   const [furnitureOpen, setFurnitureOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
+  const [measuresOpen, setMeasuresOpen] = useState(false);
+  const [hintDismissed, setHintDismissed] = useState(() => {
+    try {
+      return localStorage.getItem('tracolab-dica-inicial-fechada') === 'sim';
+    } catch {
+      return false;
+    }
+  });
+
+  const dismissHint = () => {
+    setHintDismissed(true);
+    try {
+      localStorage.setItem('tracolab-dica-inicial-fechada', 'sim');
+    } catch {
+      // Ignora erro em modo privado.
+    }
+  };
 
   const handleViewportReady = useCallback((api: ViewportApi) => {
     viewportRef.current = api;
@@ -355,26 +379,46 @@ export function AbaCriar() {
             </div>
           </div>
 
-          {/* Linha 3: Medidas + Analisar (verde musgo) + Prancha (terracota) */}
+          {/* Linha 3: Medidas + ? + Analisar (verde musgo) + Prancha (terracota) */}
           <div className="flex items-center justify-between gap-1.5">
-            <button
-              id="botao-medidas-topo"
-              type="button"
-              onClick={toggleDimensions}
-              aria-pressed={showDimensions}
-              className="pointer-events-auto inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold shadow-sm backdrop-blur-md transition active:scale-95"
-              style={{
-                backgroundColor: showDimensions
-                  ? 'var(--primaria-suave)'
-                  : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
-                borderColor: showDimensions ? 'var(--primaria)' : 'var(--borda)',
-                color: showDimensions ? 'var(--primaria)' : 'var(--texto-suave)',
-                minBlockSize: '36px',
-              }}
-            >
-              <Ruler className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Medidas</span>
-            </button>
+            <div className="pointer-events-auto flex items-center gap-1">
+              <button
+                id="botao-medidas-topo"
+                type="button"
+                onClick={toggleDimensions}
+                aria-pressed={showDimensions}
+                className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold shadow-sm backdrop-blur-md transition active:scale-95"
+                style={{
+                  backgroundColor: showDimensions
+                    ? 'var(--primaria-suave)'
+                    : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                  borderColor: showDimensions ? 'var(--primaria)' : 'var(--borda)',
+                  color: showDimensions ? 'var(--primaria)' : 'var(--texto-suave)',
+                  minBlockSize: '36px',
+                }}
+              >
+                <Ruler className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Medidas</span>
+              </button>
+
+              <button
+                id="botao-cola-medidas"
+                type="button"
+                onClick={() => setMeasuresOpen(true)}
+                aria-label="Abrir cola de medidas"
+                title="Cola de medidas"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md transition active:scale-95"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                  borderColor: 'var(--borda)',
+                  color: 'var(--primaria)',
+                  minBlockSize: '36px',
+                  minInlineSize: '36px',
+                }}
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
 
             <div className="pointer-events-auto flex items-center gap-1.5">
               <button
@@ -410,6 +454,45 @@ export function AbaCriar() {
               </button>
             </div>
           </div>
+
+          {/* Pílula opcional e recolhível da missão ativa */}
+          <MissionPill project={currentProject} />
+
+          {/* Dica inicial não-intrusiva (apenas se prancheta vazia e sem projetos salvos) */}
+          {walls.length === 0 && projetos.length === 0 && !hintDismissed && (
+            <div
+              className="pointer-events-auto card-papel mt-1 flex items-center justify-between gap-2 rounded-2xl p-2.5"
+              role="status"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold leading-snug">
+                  Teste puxar uma parede ou abrir uma das 4 casas prontas!
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setAbaAtiva('projetos')}
+                  className="mt-1.5 inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold"
+                  style={{
+                    backgroundColor: 'var(--primaria-suave)',
+                    color: 'var(--primaria)',
+                    minBlockSize: '32px',
+                  }}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Ver 4 casas prontas</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={dismissHint}
+                aria-label="Fechar dica"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                style={{ color: 'var(--texto-suave)', minBlockSize: '36px', minInlineSize: '36px' }}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -577,6 +660,12 @@ export function AbaCriar() {
         onClose={() => setPrintOpen(false)}
         project={currentProject}
         authorName={apelido}
+      />
+
+      {/* Gaveta rápida da Cola de Medidas (?) */}
+      <QuickMeasuresDrawer
+        open={measuresOpen}
+        onOpenChange={setMeasuresOpen}
       />
     </div>
   );

@@ -147,6 +147,7 @@ interface FloorplanState {
   saveNow: () => Promise<FloorplanProject | null>;
   createNewProject: (nome?: string) => void;
   openProject: (project: FloorplanProject) => void;
+  openTemplateCopy: (template: FloorplanProject) => void;
   createFromTemplate: (
     nome: string,
     larguraM: number,
@@ -719,6 +720,37 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         lastSavedAt: project.atualizadoEm,
       });
       void salvarUltimoProjetoId(project.id);
+    },
+
+    openTemplateCopy: (template) => {
+      const now = new Date().toISOString();
+      const id = makeProjectId();
+      set({
+        projectId: id,
+        nome: template.nome,
+        criadoEm: now,
+        origem: 'modelo',
+        heightCm: template.heightCm,
+        walls: template.walls.map((w) => ({
+          ...w,
+          start: { ...w.start },
+          end: { ...w.end },
+        })),
+        openings: template.openings.map((o) => ({ ...o })),
+        rooms: template.rooms.map((r) => ({
+          ...r,
+          polygon: r.polygon.map((p) => ({ ...p })),
+        })),
+        furniture: template.furniture.map((f) => ({ ...f })),
+        past: [],
+        future: [],
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        selectedFurnitureId: null,
+        activeTool: 'mover',
+      });
+      void get().saveNow();
     },
 
     createFromTemplate: (nome, larguraM, comprimentoM, origem) => {

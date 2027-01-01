@@ -114,6 +114,7 @@ export function FloorplanCanvas({ tema, onViewportApiReady }: FloorplanCanvasPro
   const isPanningSingleRef = useRef(false);
   const lastPanPosRef = useRef<Point | null>(null);
 
+  const projectId = useFloorplanStore((s) => s.projectId);
   const walls = useFloorplanStore((s) => s.walls);
   const openings = useFloorplanStore((s) => s.openings);
   const rooms = useFloorplanStore((s) => s.rooms);
@@ -212,14 +213,15 @@ export function FloorplanCanvas({ tema, onViewportApiReady }: FloorplanCanvasPro
     [size.height, size.width],
   );
 
-  // Centraliza na primeira vez que há paredes
-  const didInitialCenterRef = useRef(false);
+  // Centraliza na primeira vez e sempre que trocar de projeto/modelo
+  const lastCenteredProjectRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!didInitialCenterRef.current && size.width > 100 && size.height > 100) {
-      didInitialCenterRef.current = true;
+    if (size.width <= 100 || size.height <= 100) return;
+    if (lastCenteredProjectRef.current !== projectId) {
+      lastCenteredProjectRef.current = projectId;
       recenter();
     }
-  }, [recenter, size.height, size.width]);
+  }, [projectId, recenter, size.height, size.width]);
 
   useEffect(() => {
     onViewportApiReady?.({
