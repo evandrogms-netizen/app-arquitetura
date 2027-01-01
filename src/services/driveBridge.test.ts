@@ -3,13 +3,13 @@ import {
   clearPendingProjectQueue,
   enqueuePendingProject,
   getDriveBridgeConfig,
+  mergeProjectsByTimestamp,
   pingDriveBridge,
   readPendingProjectQueue,
   removePendingProject,
   saveBridgeProject,
   saveBridgeSheet,
 } from './driveBridge';
-import { mergeProjectsByTimestamp } from './googleDriveApi';
 import type { FloorplanProject } from '../types/floorplan';
 
 function makeProject(id: string, nome: string, atualizadoEm: string): FloorplanProject {
@@ -67,7 +67,8 @@ describe('driveBridge — Backup automático Google Drive (5 TB)', () => {
 
     for (const c of calls) {
       expect(c.init?.method).toBe('POST');
-      expect((c.init?.headers as Record<string, string>)['Content-Type']).toContain('text/plain');
+      const headers = (c.init?.headers ?? {}) as Record<string, string>;
+      expect(headers['Content-Type']).toContain('text/plain');
     }
   });
 
@@ -77,7 +78,6 @@ describe('driveBridge — Backup automático Google Drive (5 TB)', () => {
 
     enqueuePendingProject(p1);
     enqueuePendingProject(p2);
-    // Atualizar o mesmo projeto não duplica na fila
     enqueuePendingProject({ ...p1, nome: 'Casa 1 Editada' });
 
     const q = readPendingProjectQueue();
@@ -88,17 +88,34 @@ describe('driveBridge — Backup automático Google Drive (5 TB)', () => {
     expect(readPendingProjectQueue().map((p) => p.id)).toEqual(['p2']);
   });
 
-  it('protege contra sobrescrever versão mais nova no Drive', () => {
-    const localOlder = makeProject('p1', 'Antigo Local', '2027-01-01T10:00:00.000Z');
-    const remoteNewer = {
-      ...makeProject('p1', 'Novo Drive', '2027-01-01T12:00:00.000Z'),
-      driveFileId: 'drive-99',
+  it('une projetos locais e do Drive mantendo sempre a versão mais recente e driveFileId', () => {
+    const onlyLocal = makeProject('local-1', 'Só Local', '2027-01-01T10:00:00.000Z');
+    const onlyRemote = {
+      ...makeProject('rem-1', 'Só Drive', '2027-01-01T11:00:00.000Z'),
+      driveFileId: 'drive-rem-1',
+    };
+    const conflictLocalNewer = {
+      ...makeProject('c1', 'Local Novo', '2027-01-01T13:00:00.000Z'),
+    };
+    const conflictRemoteOlder = {
+      ...makeProject('c1', 'Drive Antigo', '2027-01-01T10:00:00.000Z'),
+      driveFileId: 'drive-c1',
+    };
+    const conflictLocalOlder = makeProject('c2', 'Local Antigo', '2027-01-01T09:00:00.000Z');
+    const conflictRemoteNewer = {
+      ...makeProject('c2', 'Drive Novo', '2027-01-01T12:00:00.000Z'),
+      driveFileId: 'drive-c2',
     };
 
-    const merged = mergeProjectsByTimestamp([localOlder], [remoteNewer]);
-    expect(merged.toUpload).toHaveLength(0);
-    expect(merged.toSaveLocal).toHaveLength(1);
-    expect(merged.toSaveLocal[0].nome).toBe('Novo Drive');
-    expect(merged.toSaveLocal[0].driveFileId).toBe('drive-99');
+    const res = mergeProjectsByTimestamp(
+      [onlyLocal, conflictLocalNewer, conflictLocalOlder],
+      [onlyRemote, conflictRemoteOlder, conflictRemoteNewer],
+    );
+
+    expect(res.merged).toHaveLength(4);
+    expect(res.toSaveLocal.map((p) => p.id).sort()).toEqual(['c2', 'rem-1']);
+    expect(res.toUpload.map((p) => p.id).sort()).toEqual(['c1', 'local-1']);
+    expect(res.toUpload.find((p) => p.id === 'c1')?.driveFileId).toBe('drive-c1');
+    expect(res.toSaveLocal.find((p) => p.id === 'c2')?.driveFileId).toBe('drive-c2');
   });
 });

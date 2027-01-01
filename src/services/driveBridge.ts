@@ -206,3 +206,69 @@ export function blobToBase64(blob: Blob): Promise<string> {
     reader.readAsDataURL(blob);
   });
 }
+
+/**
+ * Une projetos locais e remotos mantendo sempre a versão mais recente (atualizadoEm),
+ * preservando driveFileId e sem duplicar nem apagar nenhum desenho.
+ */
+export function mergeProjectsByTimestamp(
+  localProjects: FloorplanProject[],
+  remoteProjects: FloorplanProject[],
+): {
+  merged: FloorplanProject[];
+  toUpload: FloorplanProject[];
+  toSaveLocal: FloorplanProject[];
+} {
+  const byId = new Map<string, FloorplanProject>();
+  const toUpload: FloorplanProject[] = [];
+  const toSaveLocal: FloorplanProject[] = [];
+
+  for (const local of localProjects) {
+    byId.set(local.id, local);
+  }
+
+  for (const remote of remoteProjects) {
+    const existing = byId.get(remote.id);
+    if (!existing) {
+      byId.set(remote.id, remote);
+      toSaveLocal.push(remote);
+      continue;
+    }
+
+    const localTime = Date.parse(existing.atualizadoEm) || 0;
+    const remoteTime = Date.parse(remote.atualizadoEm) || 0;
+    const driveFileId = remote.driveFileId ?? existing.driveFileId;
+
+    if (remoteTime > localTime) {
+      const winner: FloorplanProject = {
+        ...remote,
+        driveFileId,
+        lastSyncedAt: remote.lastSyncedAt ?? remote.atualizadoEm,
+      };
+      byId.set(remote.id, winner);
+      toSaveLocal.push(winner);
+    } else if (localTime > remoteTime) {
+      const winner: FloorplanProject = { ...existing, driveFileId };
+      byId.set(existing.id, winner);
+      toUpload.push(winner);
+    } else {
+      byId.set(existing.id, {
+        ...existing,
+        driveFileId,
+        lastSyncedAt: remote.lastSyncedAt ?? existing.lastSyncedAt,
+      });
+    }
+  }
+
+  for (const local of localProjects) {
+    if (!remoteProjects.some((r) => r.id === local.id)) {
+      toUpload.push(local);
+    }
+  }
+
+  const merged = Array.from(byId.values()).sort((a, b) =>
+    b.atualizadoEm.localeCompare(a.atualizadoEm),
+  );
+
+  return { merged, toUpload, toSaveLocal };
+}

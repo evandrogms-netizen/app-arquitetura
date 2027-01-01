@@ -10,6 +10,7 @@ import {
   enqueuePendingProject,
   getDriveBridgeConfig,
   listBridgeProjects,
+  mergeProjectsByTimestamp,
   pingDriveBridge,
   readPendingProjectQueue,
   removePendingProject,
@@ -17,7 +18,6 @@ import {
   saveBridgeSheet,
   saveLocalDriveBridgeConfig,
 } from '../services/driveBridge';
-import { mergeProjectsByTimestamp } from '../services/googleDriveApi';
 import { useAppStore } from './useAppStore';
 
 export type DriveSyncStatus =

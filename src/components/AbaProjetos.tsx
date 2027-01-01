@@ -8,12 +8,9 @@ import { formatAreaM2 } from '../features/canvas/geometry';
 import { normalizeProject, salvarProjetoLocal } from '../db/localDb';
 import { useAppStore } from '../store/useAppStore';
 import { useFloorplanStore } from '../store/useFloorplanStore';
+import { formatDecimalBr as formatarMetros } from '../utils/text';
 import { getArchitectRank, useMissionStore } from '../store/useMissionStore';
 import type { FloorplanProject } from '../types/floorplan';
-
-function formatarMetros(valor: number): string {
-  return valor.toFixed(1).replace('.', ',');
-}
 
 export function AbaProjetos() {
   const tema = useAppStore((s) => s.tema);

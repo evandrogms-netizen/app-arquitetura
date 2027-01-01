@@ -119,6 +119,7 @@ export const FURNITURE_CATEGORIES: FurnitureCategory[] = [
 ];
 
 import { ARCHITECTURAL_COLOR_SWATCHES } from '../types/floorplan';
+import { normalizeSearchText } from '../utils/text';
 
 /** 24 cores harmônicas compartilhadas com paredes e elementos arquitetônicos */
 export const FURNITURE_COLOR_SWATCHES = ARCHITECTURAL_COLOR_SWATCHES;
@@ -749,21 +750,14 @@ export function getItemsBySubgroup(subgroupId: string): FurnitureCatalogItem[] {
   return FURNITURE_CATALOG.filter((item) => item.subgroupId === subgroupId);
 }
 
-function normalizeText(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
-
 export function searchCatalogItems(query: string): FurnitureCatalogItem[] {
-  const q = normalizeText(query.trim());
+  const q = normalizeSearchText(query.trim());
   if (!q) return [];
   return FURNITURE_CATALOG.filter(
     (item) =>
-      normalizeText(item.name).includes(q) ||
-      normalizeText(item.subgroupLabel).includes(q) ||
-      normalizeText(FURNITURE_CATEGORY_FULL_LABELS[item.category]).includes(q),
+      normalizeSearchText(item.name).includes(q) ||
+      normalizeSearchText(item.subgroupLabel).includes(q) ||
+      normalizeSearchText(FURNITURE_CATEGORY_FULL_LABELS[item.category]).includes(q),
   );
 }
 

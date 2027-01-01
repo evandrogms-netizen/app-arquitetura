@@ -1,5 +1,6 @@
 import type {
   FloorMaterial,
+  Opening,
   Point,
   Room,
   RoomKind,
@@ -774,4 +775,47 @@ export function getFloorplanBounds(walls: Wall[]): {
     widthCm: Math.max(100, maxX - minX),
     heightCm: Math.max(100, maxY - minY),
   };
+}
+
+/**
+ * Divide uma parede em segmentos sólidos descontando os vãos de portas, janelas e portões.
+ */
+export function getWallSegmentsWithOpenings(
+  wall: Wall,
+  openings: Opening[],
+): Array<{ start: Point; end: Point }> {
+  const len = wallLength(wall);
+  if (len < 1) return [];
+  const wallOps = openings
+    .filter((o) => o.wallId === wall.id)
+    .map((o) => ({
+      a: Math.max(0, o.offsetCm - o.widthCm / 2),
+      b: Math.min(len, o.offsetCm + o.widthCm / 2),
+    }))
+    .sort((x, y) => x.a - y.a);
+
+  if (wallOps.length === 0) return [{ start: wall.start, end: wall.end }];
+
+  const ux = (wall.end.x - wall.start.x) / len;
+  const uy = (wall.end.y - wall.start.y) / len;
+  const at = (d: number): Point => ({
+    x: wall.start.x + ux * d,
+    y: wall.start.y + uy * d,
+  });
+
+  const segments: Array<{ start: Point; end: Point }> = [];
+  let cursor = 0;
+
+  for (const op of wallOps) {
+    if (op.a > cursor + 1) {
+      segments.push({ start: at(cursor), end: at(op.a) });
+    }
+    cursor = Math.max(cursor, op.b);
+  }
+
+  if (cursor < len - 1) {
+    segments.push({ start: at(cursor), end: at(len) });
+  }
+
+  return segments;
 }
