@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Armchair,
   BrickWall,
+  CheckSquare,
   Crosshair,
   DoorOpen,
+  FileImage,
   FilePlus2,
   Hand,
   Moon,
@@ -17,19 +20,25 @@ import {
 } from 'lucide-react';
 import { FloorplanCanvas } from '../features/canvas/FloorplanCanvas';
 import {
+  FurnitureContextBar,
   OpeningContextBar,
   RoomContextBar,
   WallContextBar,
 } from '../features/canvas/ContextualBars';
-import { formatAreaM2 } from '../features/canvas/geometry';
+import { FurnitureDrawer } from '../features/canvas/FurnitureDrawer';
+import { ArchitectReviewDrawer } from '../features/canvas/ArchitectReviewDrawer';
+import { PrintSheetModal } from '../features/canvas/PrintSheetModal';
+import { formatAreaM2, getFloorplanBounds } from '../features/canvas/geometry';
+import { analyzeFloorplan } from '../services/architectRules';
 import { useAppStore } from '../store/useAppStore';
 import { useFloorplanStore } from '../store/useFloorplanStore';
-import type { ToolId } from '../types/floorplan';
+import type { FloorplanProject, Point } from '../types/floorplan';
 
 interface ViewportApi {
   zoomIn: () => void;
   zoomOut: () => void;
   recenter: () => void;
+  getViewportCenter: () => Point;
 }
 
 export function AbaCriar() {
@@ -38,11 +47,16 @@ export function AbaCriar() {
   const alternarTema = useAppStore((s) => s.alternarTema);
   const abrirEdicaoApelido = useAppStore((s) => s.abrirEdicaoApelido);
 
+  const projectId = useFloorplanStore((s) => s.projectId);
   const nome = useFloorplanStore((s) => s.nome);
+  const criadoEm = useFloorplanStore((s) => s.criadoEm);
+  const origem = useFloorplanStore((s) => s.origem);
+  const heightCm = useFloorplanStore((s) => s.heightCm);
   const setNome = useFloorplanStore((s) => s.setNome);
   const rooms = useFloorplanStore((s) => s.rooms);
   const walls = useFloorplanStore((s) => s.walls);
   const openings = useFloorplanStore((s) => s.openings);
+  const furniture = useFloorplanStore((s) => s.furniture);
   const activeTool = useFloorplanStore((s) => s.activeTool);
   const setActiveTool = useFloorplanStore((s) => s.setActiveTool);
   const showDimensions = useFloorplanStore((s) => s.showDimensions);
@@ -50,6 +64,7 @@ export function AbaCriar() {
   const selectedWallId = useFloorplanStore((s) => s.selectedWallId);
   const selectedOpeningId = useFloorplanStore((s) => s.selectedOpeningId);
   const selectedRoomId = useFloorplanStore((s) => s.selectedRoomId);
+  const selectedFurnitureId = useFloorplanStore((s) => s.selectedFurnitureId);
   const clearSelection = useFloorplanStore((s) => s.clearSelection);
   const deleteWall = useFloorplanStore((s) => s.deleteWall);
   const flipOpening = useFloorplanStore((s) => s.flipOpening);
@@ -57,6 +72,11 @@ export function AbaCriar() {
   const cycleOpeningType = useFloorplanStore((s) => s.cycleOpeningType);
   const deleteOpening = useFloorplanStore((s) => s.deleteOpening);
   const updateRoom = useFloorplanStore((s) => s.updateRoom);
+  const addFurniture = useFloorplanStore((s) => s.addFurniture);
+  const rotateFurniture90 = useFloorplanStore((s) => s.rotateFurniture90);
+  const updateFurnitureColor = useFloorplanStore((s) => s.updateFurnitureColor);
+  const duplicateFurniture = useFloorplanStore((s) => s.duplicateFurniture);
+  const deleteFurniture = useFloorplanStore((s) => s.deleteFurniture);
   const undo = useFloorplanStore((s) => s.undo);
   const redo = useFloorplanStore((s) => s.redo);
   const pastCount = useFloorplanStore((s) => s.past.length);
@@ -67,6 +87,9 @@ export function AbaCriar() {
 
   const viewportRef = useRef<ViewportApi | null>(null);
   const [confirmandoNovo, setConfirmandoNovo] = useState(false);
+  const [furnitureOpen, setFurnitureOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
 
   const handleViewportReady = useCallback((api: ViewportApi) => {
     viewportRef.current = api;
@@ -81,20 +104,34 @@ export function AbaCriar() {
   const selectedOpening = openings.find((o) => o.id === selectedOpeningId) ?? null;
   const selectedRoom = rooms.find((r) => r.id === selectedRoomId) ?? null;
   const selectedWall = walls.find((w) => w.id === selectedWallId) ?? null;
+  const selectedFurniture = furniture.find((f) => f.id === selectedFurnitureId) ?? null;
 
   const areaTotal = rooms.reduce((sum, r) => sum + r.areaM2, 0);
   const estaEscuro = tema === 'escuro';
 
-  const toolButtons: Array<{
-    id: ToolId;
-    label: string;
-    icon: typeof Hand;
-  }> = [
-    { id: 'mover', label: 'Mover', icon: Hand },
-    { id: 'parede', label: 'Parede', icon: BrickWall },
-    { id: 'abertura', label: 'Porta/Janela', icon: DoorOpen },
-    { id: 'pintar', label: 'Pintar', icon: Paintbrush },
-  ];
+  const currentProject: FloorplanProject = useMemo(() => {
+    const bounds = getFloorplanBounds(walls);
+    return {
+      id: projectId,
+      nome: nome.trim() || 'Minha prancheta',
+      criadoEm,
+      atualizadoEm: new Date().toISOString(),
+      origem,
+      heightCm,
+      walls,
+      openings,
+      rooms,
+      furniture,
+      larguraM: Number((bounds.widthCm / 100).toFixed(2)),
+      comprimentoM: Number((bounds.heightCm / 100).toFixed(2)),
+      areaTotalM2: Number(areaTotal.toFixed(2)),
+    };
+  }, [areaTotal, criadoEm, furniture, heightCm, nome, openings, origem, projectId, rooms, walls]);
+
+  const reviewResult = useMemo(
+    () => (reviewOpen ? analyzeFloorplan(currentProject) : null),
+    [currentProject, reviewOpen],
+  );
 
   const handleNovo = () => {
     if (walls.length === 0 || confirmandoNovo) {
@@ -115,10 +152,13 @@ export function AbaCriar() {
       {/* Prancheta 2D em tela cheia */}
       <FloorplanCanvas tema={tema} onViewportApiReady={handleViewportReady} />
 
-      {/* Controles flutuantes superiores (discretos, deixam >= 85% livre) */}
-      <div className="pointer-events-none fixed top-0 right-0 left-0 z-20 px-2.5 pt-2" style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top, 0px))' }}>
+      {/* Controles flutuantes superiores (compactos e claros) */}
+      <div
+        className="pointer-events-none fixed top-0 right-0 left-0 z-20 px-2.5 pt-2"
+        style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top, 0px))' }}
+      >
         <div className="mx-auto flex max-w-lg flex-col gap-1.5">
-          {/* Linha 1: Título + status + tema + novo */}
+          {/* Linha 1: Título + status + novo + tema */}
           <div className="flex items-center justify-between gap-1.5">
             <div
               className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2 rounded-2xl border px-2.5 py-1 shadow-sm backdrop-blur-md"
@@ -137,7 +177,7 @@ export function AbaCriar() {
                 maxLength={32}
                 onChange={(e) => setNome(e.target.value)}
                 className="min-w-0 flex-1 bg-transparent text-xs font-bold outline-none"
-                style={{ color: 'var(--texto)', minBlockSize: '34px' }}
+                style={{ color: 'var(--texto)', minBlockSize: '32px' }}
               />
               <button
                 type="button"
@@ -160,15 +200,20 @@ export function AbaCriar() {
               type="button"
               id="botao-novo-projeto-prancheta"
               onClick={handleNovo}
-              aria-label={confirmandoNovo ? 'Toque de novo para limpar e criar nova folha' : 'Nova folha em branco'}
+              aria-label={
+                confirmandoNovo
+                  ? 'Toque de novo para limpar e criar nova folha'
+                  : 'Nova folha em branco'
+              }
               title={confirmandoNovo ? 'Toque de novo para confirmar' : 'Nova folha'}
-              className="pointer-events-auto inline-flex h-11 shrink-0 items-center justify-center gap-1 rounded-2xl border px-2.5 text-[11px] font-bold shadow-sm backdrop-blur-md transition active:scale-95"
+              className="pointer-events-auto inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-2xl border px-2.5 text-[11px] font-bold shadow-sm backdrop-blur-md transition active:scale-95"
               style={{
                 backgroundColor: confirmandoNovo
                   ? 'var(--terracota)'
                   : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
                 borderColor: confirmandoNovo ? 'var(--terracota)' : 'var(--borda)',
                 color: confirmandoNovo ? '#FFFFFF' : 'var(--texto)',
+                minBlockSize: '40px',
               }}
             >
               <FilePlus2 className="h-4 w-4" aria-hidden="true" />
@@ -179,20 +224,29 @@ export function AbaCriar() {
               type="button"
               id="botao-alternar-tema"
               onClick={alternarTema}
-              aria-label={estaEscuro ? 'Mudar para modo papel claro' : 'Mudar para modo planta azul escuro'}
-              className="pointer-events-auto inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border shadow-sm backdrop-blur-md transition active:scale-95"
+              aria-label={
+                estaEscuro
+                  ? 'Mudar para modo papel claro'
+                  : 'Mudar para modo planta azul escuro'
+              }
+              className="pointer-events-auto inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border shadow-sm backdrop-blur-md transition active:scale-95"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
                 borderColor: 'var(--borda)',
                 color: estaEscuro ? 'var(--terracota)' : 'var(--primaria)',
+                minBlockSize: '40px',
               }}
             >
-              {estaEscuro ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
+              {estaEscuro ? (
+                <Sun className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
             </button>
           </div>
 
           {/* Linha 2: Desfazer/Refazer + Carimbo + Zoom */}
-          <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center justify-between gap-1">
             <div className="pointer-events-auto flex items-center gap-1">
               <button
                 type="button"
@@ -200,12 +254,13 @@ export function AbaCriar() {
                 onClick={undo}
                 disabled={pastCount === 0}
                 aria-label="Desfazer última ação"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md transition active:scale-95 disabled:opacity-40"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md transition active:scale-95 disabled:opacity-40"
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
                   borderColor: 'var(--borda)',
                   color: 'var(--texto)',
-                  minBlockSize: '40px',
+                  minBlockSize: '36px',
+                  minInlineSize: '36px',
                 }}
               >
                 <Undo2 className="h-4 w-4" aria-hidden="true" />
@@ -216,12 +271,13 @@ export function AbaCriar() {
                 onClick={redo}
                 disabled={futureCount === 0}
                 aria-label="Refazer ação"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md transition active:scale-95 disabled:opacity-40"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md transition active:scale-95 disabled:opacity-40"
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
                   borderColor: 'var(--borda)',
                   color: 'var(--texto)',
-                  minBlockSize: '40px',
+                  minBlockSize: '36px',
+                  minInlineSize: '36px',
                 }}
               >
                 <Redo2 className="h-4 w-4" aria-hidden="true" />
@@ -232,16 +288,16 @@ export function AbaCriar() {
                 id="botao-editar-carimbo"
                 onClick={abrirEdicaoApelido}
                 aria-label={apelido ? `Editar carimbo: ${apelido}` : 'Colocar nome no carimbo'}
-                className="inline-flex h-10 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold shadow-sm backdrop-blur-md active:scale-95"
+                className="inline-flex h-9 items-center gap-1 rounded-xl border px-2 text-[11px] font-bold shadow-sm backdrop-blur-md active:scale-95"
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
                   borderColor: 'var(--borda)',
                   color: 'var(--texto)',
-                  minBlockSize: '40px',
+                  minBlockSize: '36px',
                 }}
               >
                 <Stamp className="h-3.5 w-3.5" style={{ color: 'var(--terracota)' }} aria-hidden="true" />
-                <span className="max-w-[72px] truncate">{apelido || 'Carimbo'}</span>
+                <span className="max-w-[58px] truncate">{apelido || 'Carimbo'}</span>
                 {areaTotal > 0 && (
                   <span className="numero-medida ml-0.5" style={{ color: 'var(--musgo)' }}>
                     {formatAreaM2(areaTotal)}
@@ -255,12 +311,13 @@ export function AbaCriar() {
                 type="button"
                 onClick={() => viewportRef.current?.zoomOut()}
                 aria-label="Afastar zoom"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md active:scale-95"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md active:scale-95"
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
                   borderColor: 'var(--borda)',
                   color: 'var(--texto)',
-                  minBlockSize: '40px',
+                  minBlockSize: '36px',
+                  minInlineSize: '36px',
                 }}
               >
                 <ZoomOut className="h-4 w-4" aria-hidden="true" />
@@ -269,12 +326,13 @@ export function AbaCriar() {
                 type="button"
                 onClick={() => viewportRef.current?.zoomIn()}
                 aria-label="Aproximar zoom"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md active:scale-95"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md active:scale-95"
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
                   borderColor: 'var(--borda)',
                   color: 'var(--texto)',
-                  minBlockSize: '40px',
+                  minBlockSize: '36px',
+                  minInlineSize: '36px',
                 }}
               >
                 <ZoomIn className="h-4 w-4" aria-hidden="true" />
@@ -283,28 +341,98 @@ export function AbaCriar() {
                 type="button"
                 onClick={() => viewportRef.current?.recenter()}
                 aria-label="Centralizar desenho"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md active:scale-95"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border shadow-sm backdrop-blur-md active:scale-95"
                 style={{
                   backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
                   borderColor: 'var(--borda)',
                   color: 'var(--primaria)',
-                  minBlockSize: '40px',
+                  minBlockSize: '36px',
+                  minInlineSize: '36px',
                 }}
               >
                 <Crosshair className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           </div>
+
+          {/* Linha 3: Medidas + Analisar (verde musgo) + Prancha (terracota) */}
+          <div className="flex items-center justify-between gap-1.5">
+            <button
+              id="botao-medidas-topo"
+              type="button"
+              onClick={toggleDimensions}
+              aria-pressed={showDimensions}
+              className="pointer-events-auto inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold shadow-sm backdrop-blur-md transition active:scale-95"
+              style={{
+                backgroundColor: showDimensions
+                  ? 'var(--primaria-suave)'
+                  : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                borderColor: showDimensions ? 'var(--primaria)' : 'var(--borda)',
+                color: showDimensions ? 'var(--primaria)' : 'var(--texto-suave)',
+                minBlockSize: '36px',
+              }}
+            >
+              <Ruler className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Medidas</span>
+            </button>
+
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <button
+                id="botao-analisar"
+                type="button"
+                onClick={() => setReviewOpen(true)}
+                className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold shadow-sm transition active:scale-95"
+                style={{
+                  backgroundColor: 'var(--musgo)',
+                  borderColor: 'var(--musgo)',
+                  color: '#FFFFFF',
+                  minBlockSize: '36px',
+                }}
+              >
+                <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Analisar</span>
+              </button>
+
+              <button
+                id="botao-prancha"
+                type="button"
+                onClick={() => setPrintOpen(true)}
+                className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold shadow-sm transition active:scale-95"
+                style={{
+                  backgroundColor: 'var(--terracota)',
+                  borderColor: 'var(--terracota)',
+                  color: '#FFFFFF',
+                  minBlockSize: '36px',
+                }}
+              >
+                <FileImage className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Prancha</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Painel contextual + Barra de ferramentas flutuante na base (acima das 4 abas) */}
+      {/* Painel contextual + Barra de EXATAMENTE 5 ferramentas na base */}
       <div
         className="pointer-events-none fixed right-0 left-0 z-20 px-2.5"
         style={{ bottom: 'calc(68px + env(safe-area-inset-bottom, 0px))' }}
       >
         <div className="mx-auto flex max-w-lg flex-col gap-2">
-          {selectedOpening && (
+          {selectedFurniture && (
+            <div className="pointer-events-auto">
+              <FurnitureContextBar
+                item={selectedFurniture}
+                onRotate={() => rotateFurniture90(selectedFurniture.id)}
+                onChangeColor={(c) => updateFurnitureColor(selectedFurniture.id, c)}
+                onDuplicate={() => duplicateFurniture(selectedFurniture.id)}
+                onDelete={() => deleteFurniture(selectedFurniture.id)}
+                onClose={clearSelection}
+              />
+            </div>
+          )}
+
+          {!selectedFurniture && selectedOpening && (
             <div className="pointer-events-auto">
               <OpeningContextBar
                 opening={selectedOpening}
@@ -317,7 +445,7 @@ export function AbaCriar() {
             </div>
           )}
 
-          {!selectedOpening && selectedRoom && (
+          {!selectedFurniture && !selectedOpening && selectedRoom && (
             <div className="pointer-events-auto">
               <RoomContextBar
                 room={selectedRoom}
@@ -328,7 +456,7 @@ export function AbaCriar() {
             </div>
           )}
 
-          {!selectedOpening && !selectedRoom && selectedWall && (
+          {!selectedFurniture && !selectedOpening && !selectedRoom && selectedWall && (
             <div className="pointer-events-auto">
               <WallContextBar
                 wall={selectedWall}
@@ -338,7 +466,7 @@ export function AbaCriar() {
             </div>
           )}
 
-          {/* Barra com exatamente 5 ferramentas claras em português */}
+          {/* Barra com EXATAMENTE 5 botões grandes: Mover, Parede, Portas, Móveis, Pintar */}
           <div
             role="toolbar"
             aria-label="Ferramentas da prancheta"
@@ -348,44 +476,108 @@ export function AbaCriar() {
               borderColor: 'var(--borda-forte)',
             }}
           >
-            {toolButtons.map(({ id, label, icon: Icon }) => {
-              const active = activeTool === id;
-              return (
-                <button
-                  key={id}
-                  id={`ferramenta-${id}`}
-                  type="button"
-                  onClick={() => setActiveTool(id)}
-                  aria-pressed={active}
-                  className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-bold transition active:scale-95"
-                  style={{
-                    backgroundColor: active ? 'var(--primaria)' : 'transparent',
-                    color: active ? 'var(--primaria-texto)' : 'var(--texto-suave)',
-                  }}
-                >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                  <span className="leading-none">{label}</span>
-                </button>
-              );
-            })}
-
             <button
-              id="ferramenta-medidas"
+              id="ferramenta-mover"
               type="button"
-              onClick={toggleDimensions}
-              aria-pressed={showDimensions}
+              onClick={() => setActiveTool('mover')}
+              aria-pressed={activeTool === 'mover'}
               className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-bold transition active:scale-95"
               style={{
-                backgroundColor: showDimensions ? 'var(--musgo-suave)' : 'transparent',
-                color: showDimensions ? 'var(--musgo)' : 'var(--texto-suave)',
+                backgroundColor: activeTool === 'mover' ? 'var(--primaria)' : 'transparent',
+                color: activeTool === 'mover' ? 'var(--primaria-texto)' : 'var(--texto-suave)',
               }}
             >
-              <Ruler className="h-4 w-4" aria-hidden="true" />
-              <span className="leading-none">Medidas</span>
+              <Hand className="h-4 w-4" aria-hidden="true" />
+              <span className="leading-none">Mover</span>
+            </button>
+
+            <button
+              id="ferramenta-parede"
+              type="button"
+              onClick={() => setActiveTool('parede')}
+              aria-pressed={activeTool === 'parede'}
+              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-bold transition active:scale-95"
+              style={{
+                backgroundColor: activeTool === 'parede' ? 'var(--primaria)' : 'transparent',
+                color: activeTool === 'parede' ? 'var(--primaria-texto)' : 'var(--texto-suave)',
+              }}
+            >
+              <BrickWall className="h-4 w-4" aria-hidden="true" />
+              <span className="leading-none">Parede</span>
+            </button>
+
+            <button
+              id="ferramenta-abertura"
+              type="button"
+              onClick={() => setActiveTool('abertura')}
+              aria-pressed={activeTool === 'abertura'}
+              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-bold transition active:scale-95"
+              style={{
+                backgroundColor: activeTool === 'abertura' ? 'var(--primaria)' : 'transparent',
+                color: activeTool === 'abertura' ? 'var(--primaria-texto)' : 'var(--texto-suave)',
+              }}
+            >
+              <DoorOpen className="h-4 w-4" aria-hidden="true" />
+              <span className="leading-none">Portas</span>
+            </button>
+
+            <button
+              id="ferramenta-moveis"
+              type="button"
+              onClick={() => setFurnitureOpen(true)}
+              aria-expanded={furnitureOpen}
+              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-bold transition active:scale-95"
+              style={{
+                backgroundColor: furnitureOpen ? 'var(--primaria)' : 'transparent',
+                color: furnitureOpen ? 'var(--primaria-texto)' : 'var(--texto-suave)',
+              }}
+            >
+              <Armchair className="h-4 w-4" aria-hidden="true" />
+              <span className="leading-none">Móveis</span>
+            </button>
+
+            <button
+              id="ferramenta-pintar"
+              type="button"
+              onClick={() => setActiveTool('pintar')}
+              aria-pressed={activeTool === 'pintar'}
+              className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-bold transition active:scale-95"
+              style={{
+                backgroundColor: activeTool === 'pintar' ? 'var(--primaria)' : 'transparent',
+                color: activeTool === 'pintar' ? 'var(--primaria-texto)' : 'var(--texto-suave)',
+              }}
+            >
+              <Paintbrush className="h-4 w-4" aria-hidden="true" />
+              <span className="leading-none">Pintar</span>
             </button>
           </div>
         </div>
       </div>
+
+      {/* Gaveta de Móveis e Área Externa */}
+      <FurnitureDrawer
+        open={furnitureOpen}
+        onOpenChange={setFurnitureOpen}
+        onPickItem={(item) => {
+          const center = viewportRef.current?.getViewportCenter();
+          addFurniture(item, center?.x, center?.y);
+        }}
+      />
+
+      {/* Gaveta do Arquiteto Revisor Offline */}
+      <ArchitectReviewDrawer
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+        result={reviewResult}
+      />
+
+      {/* Modal de Prancha Pronta (PNG / PDF A4 / Compartilhar) */}
+      <PrintSheetModal
+        open={printOpen}
+        onClose={() => setPrintOpen(false)}
+        project={currentProject}
+        authorName={apelido}
+      />
     </div>
   );
 }

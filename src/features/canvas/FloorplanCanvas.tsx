@@ -39,6 +39,7 @@ import {
 } from './geometry';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { TouchLoupe } from './TouchLoupe';
+import { FurnitureShape } from './FurnitureShapes';
 
 const MIN_SCALE = 0.22;
 const MAX_SCALE = 2.4;
@@ -50,6 +51,7 @@ interface FloorplanCanvasProps {
     zoomIn: () => void;
     zoomOut: () => void;
     recenter: () => void;
+    getViewportCenter: () => Point;
   }) => void;
 }
 
@@ -115,17 +117,21 @@ export function FloorplanCanvas({ tema, onViewportApiReady }: FloorplanCanvasPro
   const walls = useFloorplanStore((s) => s.walls);
   const openings = useFloorplanStore((s) => s.openings);
   const rooms = useFloorplanStore((s) => s.rooms);
+  const furniture = useFloorplanStore((s) => s.furniture);
   const activeTool = useFloorplanStore((s) => s.activeTool);
   const showDimensions = useFloorplanStore((s) => s.showDimensions);
   const selectedWallId = useFloorplanStore((s) => s.selectedWallId);
   const selectedOpeningId = useFloorplanStore((s) => s.selectedOpeningId);
   const selectedRoomId = useFloorplanStore((s) => s.selectedRoomId);
+  const selectedFurnitureId = useFloorplanStore((s) => s.selectedFurnitureId);
 
   const addWall = useFloorplanStore((s) => s.addWall);
   const addOpeningOnWall = useFloorplanStore((s) => s.addOpeningOnWall);
   const selectWall = useFloorplanStore((s) => s.selectWall);
   const selectOpening = useFloorplanStore((s) => s.selectOpening);
   const selectRoom = useFloorplanStore((s) => s.selectRoom);
+  const selectFurniture = useFloorplanStore((s) => s.selectFurniture);
+  const moveFurniture = useFloorplanStore((s) => s.moveFurniture);
   const clearSelection = useFloorplanStore((s) => s.clearSelection);
 
   const isDark = tema === 'escuro';
@@ -220,8 +226,12 @@ export function FloorplanCanvas({ tema, onViewportApiReady }: FloorplanCanvasPro
       zoomIn: () => zoomBy(1.22),
       zoomOut: () => zoomBy(0.82),
       recenter,
+      getViewportCenter: () => ({
+        x: (size.width / 2 - stagePos.x) / stageScale,
+        y: ((size.height - 60) / 2 - stagePos.y) / stageScale,
+      }),
     });
-  }, [onViewportApiReady, recenter, zoomBy]);
+  }, [onViewportApiReady, recenter, size.height, size.width, stagePos.x, stagePos.y, stageScale, zoomBy]);
 
   // Pinch-to-zoom centrado nos dedos + arrastar com 2 dedos
   useGesture(
@@ -703,6 +713,21 @@ export function FloorplanCanvas({ tema, onViewportApiReady }: FloorplanCanvasPro
 
         {/* Camada 2: Cômodos preenchidos */}
         <Layer listening={false}>{rooms.map(renderRoom)}</Layer>
+
+        {/* Camada 2.5: Móveis e itens de área externa em escala real */}
+        <Layer listening={activeTool === 'mover'}>
+          {furniture.map((item) => (
+            <FurnitureShape
+              key={item.id}
+              item={item}
+              isSelected={item.id === selectedFurnitureId}
+              isDark={isDark}
+              draggable={activeTool === 'mover'}
+              onSelect={() => selectFurniture(item.id)}
+              onDragEnd={(x, y) => moveFurniture(item.id, x, y, true)}
+            />
+          ))}
+        </Layer>
 
         {/* Camada 3: Paredes, aberturas e cotas */}
         <Layer listening={false}>

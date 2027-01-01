@@ -73,6 +73,7 @@ export interface FurnitureItem {
   depthCm: number;
   heightCm: number;
   rotationDeg: number;
+  color?: string;
 }
 
 export interface FloorplanProject {

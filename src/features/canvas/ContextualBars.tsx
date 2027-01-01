@@ -1,8 +1,12 @@
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
+  Copy,
   Minus,
+  Palette,
   Plus,
   RefreshCw,
+  RotateCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -12,11 +16,13 @@ import {
   ROOM_KIND_LABELS,
   WALL_COLOR_SWATCHES,
   type FloorMaterial,
+  type FurnitureItem,
   type Opening,
   type Room,
   type RoomKind,
   type Wall,
 } from '../../types/floorplan';
+import { FURNITURE_COLOR_SWATCHES } from '../../data/furnitureCatalog';
 import { formatAreaM2, formatMeters, wallLength } from './geometry';
 
 const ROOM_KINDS = Object.keys(ROOM_KIND_LABELS) as RoomKind[];
@@ -321,6 +327,142 @@ export function WallContextBar({ wall, onDelete, onClose }: WallBarProps) {
           style={{ color: 'var(--texto-suave)' }}
         >
           <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface FurnitureBarProps {
+  item: FurnitureItem;
+  onRotate: () => void;
+  onChangeColor: (color: string) => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+}
+
+export function FurnitureContextBar({
+  item,
+  onRotate,
+  onChangeColor,
+  onDuplicate,
+  onDelete,
+  onClose,
+}: FurnitureBarProps) {
+  const [showColors, setShowColors] = useState(false);
+
+  useEffect(() => {
+    setShowColors(false);
+  }, [item.id]);
+
+  return (
+    <div
+      role="region"
+      aria-label="Controles do móvel"
+      className="card-papel rounded-2xl p-2.5"
+    >
+      <div className="mb-2 flex items-center justify-between gap-2 px-1">
+        <div className="min-w-0 flex items-center gap-2">
+          <span className="truncate text-xs font-bold" style={{ color: 'var(--primaria)' }}>
+            {item.name}
+          </span>
+          <span
+            className="numero-medida shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold"
+            style={{ backgroundColor: 'var(--bg-app)', color: 'var(--texto)' }}
+          >
+            {formatMeters(item.widthCm).replace(' m', '')}×{formatMeters(item.depthCm)}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar controles do móvel"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+          style={{ color: 'var(--texto-suave)' }}
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      {showColors && (
+        <div className="mb-2.5 flex flex-wrap justify-between gap-1.5 rounded-xl border p-2" style={{ backgroundColor: 'var(--bg-app)', borderColor: 'var(--borda)' }}>
+          {FURNITURE_COLOR_SWATCHES.map((sw) => {
+            const active = item.color?.toLowerCase() === sw.hex.toLowerCase();
+            return (
+              <button
+                key={sw.id}
+                type="button"
+                aria-label={`Cor ${sw.label}`}
+                onClick={() => onChangeColor(sw.hex)}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full border-2 transition active:scale-95"
+                style={{
+                  borderColor: active ? 'var(--terracota)' : 'var(--borda)',
+                  backgroundColor: 'var(--bg-superficie)',
+                }}
+              >
+                <span
+                  className="h-7 w-7 rounded-full border"
+                  style={{ backgroundColor: sw.hex, borderColor: 'rgba(0,0,0,0.18)' }}
+                  aria-hidden="true"
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="grid grid-cols-4 gap-1.5">
+        <button
+          type="button"
+          id="acao-girar-movel"
+          onClick={onRotate}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+          style={{ borderColor: 'var(--borda)', backgroundColor: 'var(--bg-app)' }}
+        >
+          <RotateCw className="h-4 w-4" style={{ color: 'var(--primaria)' }} aria-hidden="true" />
+          <span>Girar 90°</span>
+        </button>
+
+        <button
+          type="button"
+          id="acao-cor-movel"
+          onClick={() => setShowColors((prev) => !prev)}
+          aria-expanded={showColors}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+          style={{
+            borderColor: showColors ? 'var(--primaria)' : 'var(--borda)',
+            backgroundColor: showColors ? 'var(--primaria-suave)' : 'var(--bg-app)',
+          }}
+        >
+          <Palette className="h-4 w-4" style={{ color: 'var(--primaria)' }} aria-hidden="true" />
+          <span>Cor</span>
+        </button>
+
+        <button
+          type="button"
+          id="acao-duplicar-movel"
+          onClick={onDuplicate}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+          style={{ borderColor: 'var(--borda)', backgroundColor: 'var(--bg-app)' }}
+        >
+          <Copy className="h-4 w-4" style={{ color: 'var(--musgo)' }} aria-hidden="true" />
+          <span>Duplicar</span>
+        </button>
+
+        <button
+          type="button"
+          id="acao-apagar-movel"
+          onClick={onDelete}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+          style={{
+            borderColor: 'color-mix(in srgb, var(--terracota) 35%, transparent)',
+            backgroundColor: 'var(--terracota-suave)',
+            color: 'var(--terracota)',
+          }}
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          <span>Apagar</span>
         </button>
       </div>
     </div>

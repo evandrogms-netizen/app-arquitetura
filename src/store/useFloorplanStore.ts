@@ -17,12 +17,14 @@ import {
   type Wall,
   ROOM_KIND_LABELS,
 } from '../types/floorplan';
+import type { FurnitureCatalogItem } from '../data/furnitureCatalog';
 import {
   buildRectangularWalls,
   detectRooms,
   distance,
   getFloorplanBounds,
   snapEndpointToWalls,
+  snapValue,
   wallLength,
 } from '../features/canvas/geometry';
 import {
@@ -98,6 +100,7 @@ interface FloorplanState {
   selectedWallId: string | null;
   selectedOpeningId: string | null;
   selectedRoomId: string | null;
+  selectedFurnitureId: string | null;
 
   past: HistorySnapshot[];
   future: HistorySnapshot[];
@@ -113,6 +116,7 @@ interface FloorplanState {
   selectWall: (id: string | null) => void;
   selectOpening: (id: string | null) => void;
   selectRoom: (id: string | null) => void;
+  selectFurniture: (id: string | null) => void;
 
   addWall: (rawStart: Point, rawEnd: Point) => void;
   deleteWall: (wallId: string) => void;
@@ -128,6 +132,13 @@ interface FloorplanState {
     roomId: string,
     updates: Partial<Pick<Room, 'name' | 'kind' | 'floorMaterial' | 'wallColor'>>,
   ) => void;
+
+  addFurniture: (item: FurnitureCatalogItem, x?: number, y?: number) => FurnitureItem;
+  moveFurniture: (id: string, x: number, y: number, pushToHistory?: boolean) => void;
+  rotateFurniture90: (id: string) => void;
+  updateFurnitureColor: (id: string, color: string) => void;
+  duplicateFurniture: (id: string) => FurnitureItem | null;
+  deleteFurniture: (id: string) => void;
 
   undo: () => void;
   redo: () => void;
@@ -175,6 +186,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
     selectedWallId: null,
     selectedOpeningId: null,
     selectedRoomId: null,
+    selectedFurnitureId: null,
 
     past: [],
     future: [],
@@ -189,6 +201,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedWallId: null,
         selectedOpeningId: activeTool === 'abertura' ? get().selectedOpeningId : null,
         selectedRoomId: activeTool === 'pintar' ? get().selectedRoomId : null,
+        selectedFurnitureId: activeTool === 'mover' ? get().selectedFurnitureId : null,
       }),
     toggleDimensions: () => set((s) => ({ showDimensions: !s.showDimensions })),
     setNome: (nome) => {
@@ -196,13 +209,40 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       scheduleAutosave(get);
     },
     clearSelection: () =>
-      set({ selectedWallId: null, selectedOpeningId: null, selectedRoomId: null }),
+      set({
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        selectedFurnitureId: null,
+      }),
     selectWall: (id) =>
-      set({ selectedWallId: id, selectedOpeningId: null, selectedRoomId: null }),
+      set({
+        selectedWallId: id,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        selectedFurnitureId: null,
+      }),
     selectOpening: (id) =>
-      set({ selectedOpeningId: id, selectedWallId: null, selectedRoomId: null }),
+      set({
+        selectedOpeningId: id,
+        selectedWallId: null,
+        selectedRoomId: null,
+        selectedFurnitureId: null,
+      }),
     selectRoom: (id) =>
-      set({ selectedRoomId: id, selectedWallId: null, selectedOpeningId: null }),
+      set({
+        selectedRoomId: id,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+      }),
+    selectFurniture: (id) =>
+      set({
+        selectedFurnitureId: id,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+      }),
 
     addWall: (rawStart, rawEnd) => {
       const s = get();
@@ -231,6 +271,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         rooms: nextRooms,
         selectedWallId: null,
         selectedOpeningId: null,
+        selectedFurnitureId: null,
       });
       scheduleAutosave(get);
     },
@@ -302,6 +343,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedOpeningId: newOpening.id,
         selectedRoomId: null,
         selectedWallId: null,
+        selectedFurnitureId: null,
       });
       scheduleAutosave(get);
       return newOpening;
@@ -315,7 +357,6 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       const nextOpenings = s.openings.map((o) => {
         if (o.id !== openingId) return o;
         if (o.type === 'porta') {
-          // Alterna entre as 4 combinações de lado/dobradiça ao tocar em Inverter
           if (o.swingSide === 1 && o.hingeSide === 1) {
             return { ...o, swingSide: -1 as const, hingeSide: 1 as const };
           }
@@ -421,6 +462,121 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       scheduleAutosave(get);
     },
 
+    addFurniture: (item, x, y) => {
+      const s = get();
+      const bounds = getFloorplanBounds(s.walls);
+      const defaultX =
+        x !== undefined ? x : (bounds.minX + bounds.maxX) / 2;
+      const defaultY =
+        y !== undefined ? y : (bounds.minY + bounds.maxY) / 2;
+
+      const offset = (s.furniture.length % 4) * 20;
+      const newItem: FurnitureItem = {
+        id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        catalogId: item.id,
+        name: item.name,
+        x: snapValue(defaultX + offset, 10),
+        y: snapValue(defaultY + offset, 10),
+        widthCm: item.widthCm,
+        depthCm: item.depthCm,
+        heightCm: item.heightCm,
+        rotationDeg: 0,
+        color: item.defaultColor,
+      };
+
+      const history = pushHistory();
+      set({
+        ...history,
+        furniture: [...s.furniture, newItem],
+        activeTool: 'mover',
+        selectedFurnitureId: newItem.id,
+        selectedRoomId: null,
+        selectedWallId: null,
+        selectedOpeningId: null,
+      });
+      scheduleAutosave(get);
+      return newItem;
+    },
+
+    moveFurniture: (id, x, y, pushToHistory = true) => {
+      const s = get();
+      const snappedX = snapValue(x, 10);
+      const snappedY = snapValue(y, 10);
+      const current = s.furniture.find((f) => f.id === id);
+      if (!current) return;
+      if (current.x === snappedX && current.y === snappedY) return;
+
+      const history = pushToHistory ? pushHistory() : {};
+      set({
+        ...history,
+        furniture: s.furniture.map((f) =>
+          f.id === id ? { ...f, x: snappedX, y: snappedY } : f,
+        ),
+      });
+      scheduleAutosave(get);
+    },
+
+    rotateFurniture90: (id) => {
+      const s = get();
+      const current = s.furniture.find((f) => f.id === id);
+      if (!current) return;
+      const history = pushHistory();
+      set({
+        ...history,
+        furniture: s.furniture.map((f) =>
+          f.id === id
+            ? { ...f, rotationDeg: (f.rotationDeg + 90) % 360 }
+            : f,
+        ),
+      });
+      scheduleAutosave(get);
+    },
+
+    updateFurnitureColor: (id, color) => {
+      const s = get();
+      const current = s.furniture.find((f) => f.id === id);
+      if (!current) return;
+      const history = pushHistory();
+      set({
+        ...history,
+        furniture: s.furniture.map((f) =>
+          f.id === id ? { ...f, color } : f,
+        ),
+      });
+      scheduleAutosave(get);
+    },
+
+    duplicateFurniture: (id) => {
+      const s = get();
+      const current = s.furniture.find((f) => f.id === id);
+      if (!current) return null;
+      const copy: FurnitureItem = {
+        ...current,
+        id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        x: snapValue(current.x + 30, 10),
+        y: snapValue(current.y + 30, 10),
+      };
+      const history = pushHistory();
+      set({
+        ...history,
+        furniture: [...s.furniture, copy],
+        selectedFurnitureId: copy.id,
+      });
+      scheduleAutosave(get);
+      return copy;
+    },
+
+    deleteFurniture: (id) => {
+      const s = get();
+      const history = pushHistory();
+      set({
+        ...history,
+        furniture: s.furniture.filter((f) => f.id !== id),
+        selectedFurnitureId: null,
+      });
+      scheduleAutosave(get);
+    },
+
     undo: () => {
       const s = get();
       if (s.past.length === 0) return;
@@ -433,6 +589,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         future: [currentSnap, ...s.future].slice(0, MAX_HISTORY),
         selectedOpeningId: null,
         selectedWallId: null,
+        selectedFurnitureId: null,
       });
       scheduleAutosave(get);
     },
@@ -449,6 +606,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         future: nextFuture,
         selectedOpeningId: null,
         selectedWallId: null,
+        selectedFurnitureId: null,
       });
       scheduleAutosave(get);
     },
@@ -533,6 +691,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedWallId: null,
         selectedOpeningId: null,
         selectedRoomId: null,
+        selectedFurnitureId: null,
         activeTool: 'parede',
         saveStatus: 'pronto',
       });
@@ -555,6 +714,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedWallId: null,
         selectedOpeningId: null,
         selectedRoomId: null,
+        selectedFurnitureId: null,
         saveStatus: 'salvo',
         lastSavedAt: project.atualizadoEm,
       });
@@ -584,6 +744,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedWallId: null,
         selectedOpeningId: null,
         selectedRoomId: null,
+        selectedFurnitureId: null,
         activeTool: 'parede',
       });
       void get().saveNow();
