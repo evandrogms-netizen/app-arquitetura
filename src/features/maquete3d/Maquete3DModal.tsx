@@ -17,7 +17,7 @@ import {
   FLOOR_MATERIAL_INFO,
   type FloorplanProject,
 } from '../../types/floorplan';
-import { wallLength } from '../canvas/geometry';
+import { resolveWallStrokeColor, wallLength } from '../canvas/geometry';
 import { computeBrazilSunState } from '../sun/sunMath';
 import { SunControlBar } from '../sun/SunControlBar';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
@@ -113,9 +113,23 @@ export default function Maquete3DModal({
         camera.lookAt(startX, 1.55, startZ - 2);
       } else {
         controls.enabled = true;
-        const dist = sphere.radius * (nextMode === 'meia-parede' ? 1.85 : 2.1);
-        camera.position.set(dist * 0.72, dist * 0.68, dist * 0.85);
-        controls.target.set(sphere.center.x, sphere.center.y * 0.6, sphere.center.z);
+        // Considera tanto o FOV vertical quanto o horizontal (essencial em celular em pé ~390x844)
+        const vFov = THREE.MathUtils.degToRad(camera.fov);
+        const aspect = Math.max(0.35, camera.aspect || 1);
+        const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+        const limitingFov = Math.min(vFov, hFov);
+        const margin = nextMode === 'meia-parede' ? 1.18 : 1.28;
+        const rawDist = (sphere.radius / Math.sin(limitingFov / 2)) * margin;
+        const dist = Math.max(6, Math.min(controls.maxDistance * 0.92, rawDist));
+
+        const dir = new THREE.Vector3(0.68, nextMode === 'meia-parede' ? 0.72 : 0.62, 0.82).normalize();
+        const targetY = sphere.center.y * 0.45;
+        camera.position.set(
+          sphere.center.x + dir.x * dist,
+          Math.max(2.5, targetY + dir.y * dist),
+          sphere.center.z + dir.z * dist,
+        );
+        controls.target.set(sphere.center.x, targetY, sphere.center.z);
         controls.update();
       }
     },
@@ -227,6 +241,12 @@ export default function Maquete3DModal({
         const uy = (wall.end.y - wall.start.y) / lenCm;
         const thicknessM = Math.max(0.1, cmToMeters(wall.thicknessCm));
 
+        const normalizedWallColor = (wall.color ?? '').trim().toLowerCase();
+        const resolvedWallColor =
+          !normalizedWallColor || normalizedWallColor === '#2b2d2f'
+            ? defaultWallColor
+            : resolveWallStrokeColor(wall.color, isDark, defaultWallColor);
+
         const solidBoxes = sliceWallIntoSolidBoxes(wall, project.openings, maxWallH);
         for (const sb of solidBoxes) {
           const segLenM = cmToMeters(sb.offsetEndCm - sb.offsetStartCm);
@@ -239,9 +259,12 @@ export default function Maquete3DModal({
             centerCm,
           );
 
+          const segmentMat = wallMat.clone();
+          segmentMat.color.set(resolvedWallColor);
+
           const mesh = new THREE.Mesh(
             new THREE.BoxGeometry(segLenM, segHM, thicknessM),
-            wallMat.clone(),
+            segmentMat,
           );
           mesh.position.set(midPt.x, cmToMeters(sb.yBottomCm) + segHM / 2, midPt.z);
           mesh.rotation.y = -angle;
@@ -371,7 +394,7 @@ export default function Maquete3DModal({
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = Math.PI / 2 - 0.04; // Nunca atravessa o chão
     controls.minDistance = 1.8;
-    controls.maxDistance = 42;
+    controls.maxDistance = 64;
     controlsRef.current = controls;
 
     // Iluminação solar real do Brasil (Hemisfério Sul)
@@ -582,14 +605,14 @@ export default function Maquete3DModal({
                 id="botao-foto-3d"
                 type="button"
                 onClick={() => void handlePhoto3D()}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-bold shadow-sm transition active:scale-95"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-bold whitespace-nowrap shadow-sm transition active:scale-95"
                 style={{
                   backgroundColor: 'var(--terracota)',
                   color: '#FFFFFF',
                 }}
               >
-                <Camera className="h-4 w-4" aria-hidden="true" />
-                <span>Foto 3D</span>
+                <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Foto</span>
               </button>
             </>
           )}
@@ -716,7 +739,7 @@ export default function Maquete3DModal({
               {(
                 [
                   { id: 'maquete', label: 'Maquete', icon: Box },
-                  { id: 'meia-parede', label: 'Meia-parede', icon: Layers },
+                  { id: 'meia-parede', label: 'Corte', icon: Layers },
                   { id: 'passear', label: 'Passear', icon: Footprints },
                 ] as const
               ).map(({ id, label, icon: Icon }) => {
@@ -728,7 +751,7 @@ export default function Maquete3DModal({
                     type="button"
                     onClick={() => handleModeChange(id)}
                     aria-pressed={active}
-                    className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold transition active:scale-95"
+                    className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold whitespace-nowrap transition active:scale-95"
                     style={{
                       backgroundColor: active ? 'var(--primaria)' : 'transparent',
                       color: active ? 'var(--primaria-texto)' : 'var(--texto-suave)',

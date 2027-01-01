@@ -20,12 +20,14 @@ import {
 import type { FurnitureCatalogItem } from '../data/furnitureCatalog';
 import {
   buildRectangularWalls,
+  CORNER_MERGE_CM,
   detectRooms,
   distance,
   getFloorplanBounds,
   snapEndpointToWalls,
   snapValue,
   wallLength,
+  wallTouchesRoom,
 } from '../features/canvas/geometry';
 import {
   buscarProjetoLocal,
@@ -37,6 +39,8 @@ import { useDriveSyncStore } from './useDriveSyncStore';
 import { triggerLightImpact } from '../services/nativeFeedback';
 
 const MAX_HISTORY = 50;
+
+export type WallDrawMode = 'comodo' | 'livre';
 
 interface HistorySnapshot {
   walls: Wall[];
@@ -99,6 +103,8 @@ interface FloorplanState {
   furniture: FurnitureItem[];
 
   activeTool: ToolId;
+  wallDrawMode: WallDrawMode;
+  openingPlacementType: OpeningType;
   showDimensions: boolean;
   selectedWallId: string | null;
   selectedOpeningId: string | null;
@@ -113,6 +119,8 @@ interface FloorplanState {
 
   setSaveStatus: (status: FloorplanState['saveStatus']) => void;
   setActiveTool: (tool: ToolId) => void;
+  setWallDrawMode: (mode: WallDrawMode) => void;
+  setOpeningPlacementType: (type: OpeningType) => void;
   toggleDimensions: () => void;
   setNome: (nome: string) => void;
   rotateNorth45: () => void;
@@ -122,7 +130,8 @@ interface FloorplanState {
   selectRoom: (id: string | null) => void;
   selectFurniture: (id: string | null) => void;
 
-  addWall: (rawStart: Point, rawEnd: Point) => void;
+  addWall: (rawStart: Point, rawEnd: Point, thresholdCm?: number) => void;
+  addRectangularRoom: (cornerA: Point, cornerB: Point) => void;
   deleteWall: (wallId: string) => void;
   setWallColorForRoom: (roomId: string, color: string) => void;
 
@@ -188,6 +197,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
     furniture: [],
 
     activeTool: 'parede',
+    wallDrawMode: 'comodo',
+    openingPlacementType: 'porta',
     showDimensions: true,
     selectedWallId: null,
     selectedOpeningId: null,
@@ -209,6 +220,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedRoomId: activeTool === 'pintar' ? get().selectedRoomId : null,
         selectedFurnitureId: activeTool === 'mover' ? get().selectedFurnitureId : null,
       }),
+    setWallDrawMode: (wallDrawMode) => set({ wallDrawMode }),
+    setOpeningPlacementType: (openingPlacementType) => set({ openingPlacementType }),
     toggleDimensions: () => set((s) => ({ showDimensions: !s.showDimensions })),
     setNome: (nome) => {
       set({ nome });
@@ -254,10 +267,10 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedRoomId: null,
       }),
 
-    addWall: (rawStart, rawEnd) => {
+    addWall: (rawStart, rawEnd, thresholdCm = CORNER_MERGE_CM) => {
       const s = get();
-      const startSnap = snapEndpointToWalls(rawStart, s.walls);
-      const endSnap = snapEndpointToWalls(rawEnd, s.walls);
+      const startSnap = snapEndpointToWalls(rawStart, s.walls, thresholdCm);
+      const endSnap = snapEndpointToWalls(rawEnd, s.walls, thresholdCm);
       if (distance(startSnap.point, endSnap.point) < 20) {
         return;
       }
@@ -273,6 +286,50 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       };
 
       const nextWalls = [...s.walls, newWall];
+      const nextRooms = detectRooms(nextWalls, s.rooms);
+
+      set({
+        ...history,
+        walls: nextWalls,
+        rooms: nextRooms,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedFurnitureId: null,
+      });
+      void triggerLightImpact();
+      scheduleAutosave(get);
+    },
+
+    addRectangularRoom: (cornerA, cornerB) => {
+      const x0 = snapValue(Math.min(cornerA.x, cornerB.x), 10);
+      const y0 = snapValue(Math.min(cornerA.y, cornerB.y), 10);
+      const x1 = snapValue(Math.max(cornerA.x, cornerB.x), 10);
+      const y1 = snapValue(Math.max(cornerA.y, cornerB.y), 10);
+      const widthCm = x1 - x0;
+      const lengthCm = y1 - y0;
+      if (widthCm < 60 || lengthCm < 60) return;
+
+      const s = get();
+      const history = pushHistory();
+      const rectWalls = buildRectangularWalls(widthCm, lengthCm, x0, y0, '#2B2D2F').map(
+        (w, idx) => ({
+          ...w,
+          id: `wall-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          heightCm: s.heightCm,
+        }),
+      );
+
+      // Evita duplicar paredes exatamente sobrepostas quando o novo cômodo encosta em outro
+      const edgeKey = (a: Point, b: Point) => {
+        const k1 = `${Math.round(a.x)},${Math.round(a.y)}`;
+        const k2 = `${Math.round(b.x)},${Math.round(b.y)}`;
+        return k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`;
+      };
+      const existingKeys = new Set(s.walls.map((w) => edgeKey(w.start, w.end)));
+      const newWalls = rectWalls.filter((w) => !existingKeys.has(edgeKey(w.start, w.end)));
+      if (newWalls.length === 0) return;
+
+      const nextWalls = [...s.walls, ...newWalls];
       const nextRooms = detectRooms(nextWalls, s.rooms);
 
       set({
@@ -311,7 +368,10 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       const nextRooms = s.rooms.map((r) =>
         r.id === roomId ? { ...r, wallColor: color } : r,
       );
-      set({ ...history, rooms: nextRooms });
+      const nextWalls = s.walls.map((w) =>
+        wallTouchesRoom(w, room) ? { ...w, color } : w,
+      );
+      set({ ...history, rooms: nextRooms, walls: nextWalls });
       scheduleAutosave(get);
     },
 
@@ -449,6 +509,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
 
     updateRoom: (roomId, updates) => {
       const s = get();
+      const targetRoom = s.rooms.find((r) => r.id === roomId);
+      if (!targetRoom) return;
       const history = pushHistory();
       const nextRooms = s.rooms.map((r) => {
         if (r.id !== roomId) return r;
@@ -469,7 +531,12 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
           wallColor: nextWallColor,
         };
       });
-      set({ ...history, rooms: nextRooms });
+      const nextWalls = updates.wallColor
+        ? s.walls.map((w) =>
+            wallTouchesRoom(w, targetRoom) ? { ...w, color: updates.wallColor! } : w,
+          )
+        : s.walls;
+      set({ ...history, rooms: nextRooms, walls: nextWalls });
       scheduleAutosave(get);
     },
 

@@ -88,8 +88,8 @@ export function computeBrazilSunState(
   const sunVector2D = { x: x / len2D, y: z / len2D };
   const angle2DDeg = (Math.atan2(sunVector2D.y, sunVector2D.x) * 180) / Math.PI;
 
-  // Cores e dica conforme horário
-  if (hour < 10) {
+  // Cores e dica conforme horário (06:00–11:29 Manhã, 11:30–13:30 Meio-dia, 13:31–18:00 Tarde)
+  if (hour < 11.5) {
     return {
       hour,
       northAngleDeg,
@@ -106,7 +106,7 @@ export function computeBrazilSunState(
     };
   }
 
-  if (hour <= 14.5) {
+  if (hour <= 13.5) {
     return {
       hour,
       northAngleDeg,

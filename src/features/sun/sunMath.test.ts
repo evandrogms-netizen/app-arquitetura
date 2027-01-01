@@ -18,11 +18,17 @@ describe('sunMath — Sol real do Brasil (Hemisfério Sul)', () => {
     expect(morning.direction3D.x).toBeGreaterThan(0.5); // Leste (+X)
     expect(morning.periodLabel).toBe('Manhã');
 
+    const lateMorning = computeBrazilSunState(10, 0);
+    expect(lateMorning.periodLabel).toBe('Manhã');
+
     const noon = computeBrazilSunState(12, 0);
     expect(noon.elevationDeg).toBeGreaterThan(65); // Sol bem alto
     expect(noon.direction3D.z).toBeLessThan(0); // Norte (-Z no Hemisfério Sul!)
     expect(Math.abs(noon.direction3D.x)).toBeLessThan(0.05);
     expect(noon.periodLabel).toBe('Meio-dia');
+
+    const earlyAfternoon = computeBrazilSunState(14, 0);
+    expect(earlyAfternoon.periodLabel).toBe('Tarde');
 
     const afternoon = computeBrazilSunState(17, 0);
     expect(afternoon.direction3D.x).toBeLessThan(-0.5); // Oeste (-X)

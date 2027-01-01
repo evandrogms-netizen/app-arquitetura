@@ -239,10 +239,25 @@ export function analyzeFloorplan(project: FloorplanProject): ArchitectReviewResu
     });
   }
 
-  // 2. Abertura de portas colidindo com móveis
-  const doors = openings.filter((o) => o.type === 'porta');
+  // 2. Portas existentes e abertura sem colisão com móveis
+  const allDoors = openings.filter(
+    (o) => o.type === 'porta' || o.type === 'porta-correr',
+  );
+  const swingDoors = openings.filter((o) => o.type === 'porta');
   let doorCollisions = 0;
-  for (const door of doors) {
+
+  if (rooms.length > 0 && allDoors.length === 0) {
+    items.push({
+      id: 'sem-porta',
+      level: 'aviso',
+      category: 'portas',
+      title: 'Falta colocar uma porta',
+      message:
+        'Sua planta ainda não tem nenhuma porta para entrar — toque em Portas e depois em uma parede!',
+    });
+  }
+
+  for (const door of swingDoors) {
     const wall = walls.find((w) => w.id === door.wallId);
     if (!wall) continue;
     const swingBox = getDoorSwingBox(wall, door);
@@ -264,7 +279,7 @@ export function analyzeFloorplan(project: FloorplanProject): ArchitectReviewResu
     }
   }
 
-  if (doors.length > 0 && doorCollisions === 0) {
+  if (allDoors.length > 0 && doorCollisions === 0) {
     items.push({
       id: 'elogio-portas',
       level: 'elogio',

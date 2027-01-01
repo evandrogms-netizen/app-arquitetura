@@ -12,6 +12,7 @@ import {
   formatMeters,
   getFloorplanBounds,
   polygonCentroid,
+  resolveWallStrokeColor,
   wallLength,
 } from './geometry';
 
@@ -271,9 +272,9 @@ export function renderPrintSheetCanvas(
   }
 
   // Paredes com vãos recortados
-  ctx.strokeStyle = wallColor;
   ctx.lineCap = 'square';
   for (const wall of project.walls) {
+    ctx.strokeStyle = resolveWallStrokeColor(wall.color, isBlue, wallColor);
     ctx.lineWidth = wall.thicknessCm;
     const segs = getWallSegments(wall, project.openings);
     for (const seg of segs) {

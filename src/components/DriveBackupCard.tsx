@@ -91,7 +91,7 @@ export function DriveBackupCard() {
               color: 'var(--texto-suave)',
             }}
           >
-            Tudo salvo no celular por enquanto. A conexão com o Google Drive será ativada assim que a chave gratuita do Google for colocada.
+            Suas plantas já ficam guardadas com segurança neste celular. O backup automático no Google Drive estará disponível em breve.
           </div>
 
           <button
@@ -101,7 +101,7 @@ export function DriveBackupCard() {
             className="mt-2 rounded-xl px-2 py-1.5 text-xs font-semibold transition active:scale-95"
             style={{ color: 'var(--primaria)' }}
           >
-            {showHelp ? 'Fechar resumo' : 'Ver como ativar depois'}
+            {showHelp ? 'Fechar resumo' : 'Saiba mais'}
           </button>
 
           {showHelp && (
@@ -113,7 +113,7 @@ export function DriveBackupCard() {
                 color: 'var(--texto-suave)',
               }}
             >
-              É só criar uma chave gratuita na sua conta Google com permissão apenas para a pasta do TraçoLab. O passo a passo completo está guardado junto com o projeto.
+              Quando ativado, suas plantas serão guardadas automaticamente em uma pasta separada chamada “TraçoLab - Plantas” na sua conta Google.
             </p>
           )}
         </div>

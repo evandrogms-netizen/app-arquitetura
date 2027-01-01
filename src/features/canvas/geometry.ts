@@ -11,7 +11,8 @@ import {
 } from '../../types/floorplan';
 
 export const GRID_SNAP_CM = 10;
-export const CORNER_MERGE_CM = 20;
+export const CORNER_MERGE_CM = 35;
+export const T_JUNCTION_TOLERANCE_CM = 12;
 
 export function distance(a: Point, b: Point): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
@@ -74,31 +75,167 @@ export function lockWallAngle(
 }
 
 /**
- * Encaixa um ponto na ponta de parede existente mais próxima (até thresholdCm).
+ * Encaixa um ponto primeiro na ponta de parede existente mais próxima
+ * e, se não houver ponta no alcance, no corpo/meio de uma parede (junção em T).
  */
 export function snapEndpointToWalls(
   point: Point,
   walls: Wall[],
   thresholdCm = CORNER_MERGE_CM,
-): { point: Point; snappedToCorner: boolean } {
-  let bestPoint: Point | null = null;
-  let bestDist = thresholdCm;
+): { point: Point; snappedToCorner: boolean; snappedToWall: boolean } {
+  let bestCorner: Point | null = null;
+  let bestCornerDist = thresholdCm;
 
   for (const wall of walls) {
     for (const endPoint of [wall.start, wall.end]) {
       const d = distance(point, endPoint);
-      if (d <= bestDist) {
-        bestDist = d;
-        bestPoint = { x: endPoint.x, y: endPoint.y };
+      if (d <= bestCornerDist) {
+        bestCornerDist = d;
+        bestCorner = { x: endPoint.x, y: endPoint.y };
       }
     }
   }
 
-  if (bestPoint) {
-    return { point: bestPoint, snappedToCorner: true };
+  if (bestCorner) {
+    return { point: bestCorner, snappedToCorner: true, snappedToWall: false };
   }
 
-  return { point: snapToGrid(point), snappedToCorner: false };
+  // Sem ponta próxima: tenta encaixar no corpo/meio de alguma parede (junção em T)
+  let bestWallPoint: Point | null = null;
+  let bestWallDist = Math.max(20, Math.round(thresholdCm * 0.8));
+
+  for (const wall of walls) {
+    const proj = projectPointOntoWall(point, wall);
+    if (proj.lengthCm < 20) continue;
+    if (proj.distance <= bestWallDist) {
+      bestWallDist = proj.distance;
+      bestWallPoint = {
+        x: Math.round(proj.point.x),
+        y: Math.round(proj.point.y),
+      };
+    }
+  }
+
+  if (bestWallPoint) {
+    return { point: bestWallPoint, snappedToCorner: false, snappedToWall: true };
+  }
+
+  return { point: snapToGrid(point), snappedToCorner: false, snappedToWall: false };
+}
+
+export interface SmartGuideLine {
+  start: Point;
+  end: Point;
+}
+
+/**
+ * Alinhamento inteligente (Smart Guides): se o X ou Y do dedo alinhar
+ * (<= toleranceCm) com algum canto existente, trava suavemente naquela linha
+ * e devolve linhas tracejadas de referência.
+ */
+export function findSmartGuide(
+  point: Point,
+  walls: Wall[],
+  toleranceCm = 25,
+): { point: Point; guides: SmartGuideLine[] } {
+  let snappedX = point.x;
+  let snappedY = point.y;
+  let bestDx = toleranceCm + 0.001;
+  let bestDy = toleranceCm + 0.001;
+  let matchCornerX: Point | null = null;
+  let matchCornerY: Point | null = null;
+
+  for (const w of walls) {
+    for (const corner of [w.start, w.end]) {
+      const dx = Math.abs(corner.x - point.x);
+      if (dx <= toleranceCm && dx < bestDx) {
+        bestDx = dx;
+        snappedX = corner.x;
+        matchCornerX = corner;
+      }
+      const dy = Math.abs(corner.y - point.y);
+      if (dy <= toleranceCm && dy < bestDy) {
+        bestDy = dy;
+        snappedY = corner.y;
+        matchCornerY = corner;
+      }
+    }
+  }
+
+  const finalPoint: Point = { x: snappedX, y: snappedY };
+  const guides: SmartGuideLine[] = [];
+
+  if (matchCornerX) {
+    guides.push({ start: matchCornerX, end: finalPoint });
+  }
+  if (matchCornerY) {
+    guides.push({ start: matchCornerY, end: finalPoint });
+  }
+
+  return { point: finalPoint, guides };
+}
+
+/**
+ * Retorna a cor de desenho da parede respeitando a escolha personalizada
+ * e mantendo contraste seguro no modo Planta Azul Escuro.
+ */
+export function resolveWallStrokeColor(
+  rawColor: string | undefined,
+  isDark: boolean,
+  fallbackLight = '#2B2D2F',
+): string {
+  const normalized = (rawColor ?? '').trim().toLowerCase();
+  if (!normalized) {
+    return isDark ? '#EDF3F7' : fallbackLight;
+  }
+  if (isDark) {
+    if (normalized === '#2b2d2f') return '#EDF3F7';
+    if (normalized === '#1d4e6b') return '#4DA3D4';
+  }
+  return rawColor!;
+}
+
+/**
+ * Verifica se uma parede encosta (é paralela e sobrepõe) alguma aresta do polígono de um cômodo.
+ */
+export function wallTouchesRoom(
+  wall: Wall,
+  room: Pick<Room, 'polygon'>,
+  toleranceCm = 12,
+): boolean {
+  const wLen = wallLength(wall);
+  if (wLen < 10) return false;
+  const wux = (wall.end.x - wall.start.x) / wLen;
+  const wuy = (wall.end.y - wall.start.y) / wLen;
+
+  for (let i = 0; i < room.polygon.length; i++) {
+    const a = room.polygon[i];
+    const b = room.polygon[(i + 1) % room.polygon.length];
+    const eLen = distance(a, b);
+    if (eLen < 10) continue;
+
+    const eux = (b.x - a.x) / eLen;
+    const euy = (b.y - a.y) / eLen;
+    const dot = Math.abs(wux * eux + wuy * euy);
+    if (dot < 0.96) continue;
+
+    const edgeMid: Point = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const midProj = projectPointOntoWall(edgeMid, wall);
+    if (midProj.distance <= toleranceCm) {
+      return true;
+    }
+
+    const wallMid: Point = {
+      x: (wall.start.x + wall.end.x) / 2,
+      y: (wall.start.y + wall.end.y) / 2,
+    };
+    const wallMidProj = projectPointOntoWall(wallMid, { start: a, end: b });
+    if (wallMidProj.distance <= toleranceCm) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -270,6 +407,8 @@ function segmentIntersectionParams(
  */
 function splitWallsAtIntersections(walls: Wall[]): Array<{ start: Point; end: Point }> {
   const splitParams: number[][] = walls.map(() => [0, 1]);
+  const adjStarts: Point[] = walls.map((w) => ({ ...w.start }));
+  const adjEnds: Point[] = walls.map((w) => ({ ...w.end }));
 
   for (let i = 0; i < walls.length; i++) {
     const w1 = walls[i];
@@ -280,22 +419,26 @@ function splitWallsAtIntersections(walls: Wall[]): Array<{ start: Point; end: Po
         splitParams[i].push(hit.t);
         splitParams[j].push(hit.u);
       } else {
-        // Verifica junção em T (ponta de uma parede sobre outra)
+        // Verifica junção em T (ponta de uma parede sobre outra com tolerância confortável de 12 cm)
         const p1 = projectPointOntoWall(w2.start, w1);
-        if (p1.distance < 2 && p1.lengthCm > 0) {
+        if (p1.distance <= T_JUNCTION_TOLERANCE_CM && p1.lengthCm > 0) {
           splitParams[i].push(p1.offsetCm / p1.lengthCm);
+          adjStarts[j] = { x: Math.round(p1.point.x), y: Math.round(p1.point.y) };
         }
         const p2 = projectPointOntoWall(w2.end, w1);
-        if (p2.distance < 2 && p2.lengthCm > 0) {
+        if (p2.distance <= T_JUNCTION_TOLERANCE_CM && p2.lengthCm > 0) {
           splitParams[i].push(p2.offsetCm / p2.lengthCm);
+          adjEnds[j] = { x: Math.round(p2.point.x), y: Math.round(p2.point.y) };
         }
         const p3 = projectPointOntoWall(w1.start, w2);
-        if (p3.distance < 2 && p3.lengthCm > 0) {
+        if (p3.distance <= T_JUNCTION_TOLERANCE_CM && p3.lengthCm > 0) {
           splitParams[j].push(p3.offsetCm / p3.lengthCm);
+          adjStarts[i] = { x: Math.round(p3.point.x), y: Math.round(p3.point.y) };
         }
         const p4 = projectPointOntoWall(w1.end, w2);
-        if (p4.distance < 2 && p4.lengthCm > 0) {
+        if (p4.distance <= T_JUNCTION_TOLERANCE_CM && p4.lengthCm > 0) {
           splitParams[j].push(p4.offsetCm / p4.lengthCm);
+          adjEnds[i] = { x: Math.round(p4.point.x), y: Math.round(p4.point.y) };
         }
       }
     }
@@ -303,7 +446,8 @@ function splitWallsAtIntersections(walls: Wall[]): Array<{ start: Point; end: Po
 
   const segments: Array<{ start: Point; end: Point }> = [];
   for (let i = 0; i < walls.length; i++) {
-    const w = walls[i];
+    const sPt = adjStarts[i];
+    const ePt = adjEnds[i];
     const params = splitParams[i]
       .sort((a, b) => a - b)
       .filter((v, idx, arr) => idx === 0 || Math.abs(v - arr[idx - 1]) > 1e-3);
@@ -312,12 +456,12 @@ function splitWallsAtIntersections(walls: Wall[]): Array<{ start: Point; end: Po
       const t0 = params[k];
       const t1 = params[k + 1];
       const start = {
-        x: Math.round(w.start.x + (w.end.x - w.start.x) * t0),
-        y: Math.round(w.start.y + (w.end.y - w.start.y) * t0),
+        x: Math.round(sPt.x + (ePt.x - sPt.x) * t0),
+        y: Math.round(sPt.y + (ePt.y - sPt.y) * t0),
       };
       const end = {
-        x: Math.round(w.start.x + (w.end.x - w.start.x) * t1),
-        y: Math.round(w.start.y + (w.end.y - w.start.y) * t1),
+        x: Math.round(sPt.x + (ePt.x - sPt.x) * t1),
+        y: Math.round(sPt.y + (ePt.y - sPt.y) * t1),
       };
       if (distance(start, end) >= 5) {
         segments.push({ start, end });

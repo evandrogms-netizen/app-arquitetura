@@ -151,11 +151,13 @@ export function RoomContextBar({
   onUpdate,
   onClose,
 }: RoomBarProps) {
+  const [tab, setTab] = useState<'ambiente' | 'piso' | 'paredes'>('ambiente');
+
   return (
     <div
       role="region"
       aria-label="Personalizar cômodo"
-      className="card-papel max-h-[44vh] overflow-y-auto rounded-2xl p-3"
+      className="card-papel rounded-2xl p-2.5"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
@@ -173,6 +175,7 @@ export function RoomContextBar({
               backgroundColor: 'var(--bg-app)',
               borderColor: 'var(--borda)',
               color: 'var(--texto)',
+              minBlockSize: '40px',
             }}
           />
         </div>
@@ -186,97 +189,133 @@ export function RoomContextBar({
           type="button"
           onClick={onClose}
           aria-label="Fechar controles do cômodo"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
           style={{ color: 'var(--texto-suave)' }}
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Tipo de ambiente */}
-      <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--texto-suave)' }}>
-        Ambiente
-      </p>
-      <div className="mb-3 flex flex-wrap gap-1.5">
-        {ROOM_KINDS.map((kind) => {
-          const active = room.kind === kind;
+      {/* Abas compactas para caber sem cortar em 390px */}
+      <div
+        role="tablist"
+        aria-label="Opções do cômodo"
+        className="mb-2.5 grid grid-cols-3 gap-1 rounded-xl border p-1"
+        style={{ backgroundColor: 'var(--bg-app)', borderColor: 'var(--borda)' }}
+      >
+        {(
+          [
+            { id: 'ambiente', label: 'Ambiente' },
+            { id: 'piso', label: 'Piso' },
+            { id: 'paredes', label: 'Paredes' },
+          ] as const
+        ).map((t) => {
+          const active = tab === t.id;
           return (
             <button
-              key={kind}
+              key={t.id}
+              id={`aba-comodo-${t.id}`}
               type="button"
-              onClick={() => onUpdate({ kind })}
-              className="rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(t.id)}
+              className="min-h-[38px] rounded-lg px-2 text-xs font-bold transition active:scale-95"
               style={{
-                backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
-                borderColor: active ? 'var(--primaria)' : 'var(--borda)',
-                color: active ? 'var(--primaria-texto)' : 'var(--texto)',
+                backgroundColor: active ? 'var(--primaria)' : 'transparent',
+                color: active ? 'var(--primaria-texto)' : 'var(--texto-suave)',
               }}
             >
-              {ROOM_KIND_LABELS[kind]}
+              {t.label}
             </button>
           );
         })}
       </div>
 
-      {/* Piso / área externa */}
-      <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--texto-suave)' }}>
-        Piso ou área externa
-      </p>
-      <div className="mb-3 grid grid-cols-4 gap-1.5">
-        {FLOOR_MATERIALS.map((mat) => {
-          const info = FLOOR_MATERIAL_INFO[mat];
-          const active = room.floorMaterial === mat;
-          const swatchColor = tema === 'escuro' ? info.fillEscuro : info.fillPapel;
-          return (
-            <button
-              key={mat}
-              type="button"
-              onClick={() => onUpdate({ floorMaterial: mat })}
-              className="flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl border p-1.5 text-center transition active:scale-95"
-              style={{
-                borderColor: active ? 'var(--primaria)' : 'var(--borda)',
-                backgroundColor: active ? 'var(--primaria-suave)' : 'var(--bg-app)',
-              }}
-            >
-              <span
-                className="h-4 w-7 rounded border"
-                style={{ backgroundColor: swatchColor, borderColor: 'var(--borda-forte)' }}
-                aria-hidden="true"
-              />
-              <span className="text-[10px] leading-tight font-semibold">{info.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {tab === 'ambiente' && (
+        <div className="flex flex-wrap gap-1.5">
+          {ROOM_KINDS.map((kind) => {
+            const active = room.kind === kind;
+            return (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => onUpdate({ kind })}
+                className="min-h-[38px] rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95"
+                style={{
+                  backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
+                  borderColor: active ? 'var(--primaria)' : 'var(--borda)',
+                  color: active ? 'var(--primaria-texto)' : 'var(--texto)',
+                }}
+              >
+                {ROOM_KIND_LABELS[kind]}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-      {/* Cor das paredes do cômodo */}
-      <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--texto-suave)' }}>
-        Cor das paredes
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {WALL_COLOR_SWATCHES.map((swatch) => {
-          const active = room.wallColor.toLowerCase() === swatch.hex.toLowerCase();
-          return (
-            <button
-              key={swatch.id}
-              type="button"
-              onClick={() => onUpdate({ wallColor: swatch.hex })}
-              aria-label={`Cor de parede ${swatch.label}`}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-full border-2 transition active:scale-95"
-              style={{
-                borderColor: active ? 'var(--terracota)' : 'var(--borda)',
-                backgroundColor: 'var(--bg-app)',
-              }}
-            >
-              <span
-                className="h-7 w-7 rounded-full border"
-                style={{ backgroundColor: swatch.hex, borderColor: 'rgba(0,0,0,0.18)' }}
-                aria-hidden="true"
-              />
-            </button>
-          );
-        })}
-      </div>
+      {tab === 'piso' && (
+        <div className="grid grid-cols-4 gap-1.5">
+          {FLOOR_MATERIALS.map((mat) => {
+            const info = FLOOR_MATERIAL_INFO[mat];
+            const active = room.floorMaterial === mat;
+            const swatchColor = tema === 'escuro' ? info.fillEscuro : info.fillPapel;
+            return (
+              <button
+                key={mat}
+                type="button"
+                onClick={() => onUpdate({ floorMaterial: mat })}
+                className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border p-1.5 text-center transition active:scale-95"
+                style={{
+                  borderColor: active ? 'var(--primaria)' : 'var(--borda)',
+                  backgroundColor: active ? 'var(--primaria-suave)' : 'var(--bg-app)',
+                }}
+              >
+                <span
+                  className="h-4 w-7 rounded border"
+                  style={{ backgroundColor: swatchColor, borderColor: 'var(--borda-forte)' }}
+                  aria-hidden="true"
+                />
+                <span className="text-[10px] leading-tight font-semibold">{info.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'paredes' && (
+        <div>
+          <p className="mb-2 text-[11px] font-medium" style={{ color: 'var(--texto-suave)' }}>
+            Escolha a cor das paredes deste cômodo:
+          </p>
+          <div className="flex flex-wrap justify-between gap-1.5">
+            {WALL_COLOR_SWATCHES.map((swatch) => {
+              const active = room.wallColor.toLowerCase() === swatch.hex.toLowerCase();
+              return (
+                <button
+                  key={swatch.id}
+                  id={`cor-parede-${swatch.id}`}
+                  type="button"
+                  onClick={() => onUpdate({ wallColor: swatch.hex })}
+                  aria-label={`Cor de parede ${swatch.label}`}
+                  className="flex min-h-[48px] flex-1 basis-[30%] flex-col items-center justify-center gap-1 rounded-xl border p-1.5 transition active:scale-95"
+                  style={{
+                    borderColor: active ? 'var(--terracota)' : 'var(--borda)',
+                    backgroundColor: active ? 'var(--terracota-suave)' : 'var(--bg-app)',
+                  }}
+                >
+                  <span
+                    className="h-5 w-5 rounded-full border"
+                    style={{ backgroundColor: swatch.hex, borderColor: 'rgba(0,0,0,0.2)' }}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[10px] leading-tight font-semibold">{swatch.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

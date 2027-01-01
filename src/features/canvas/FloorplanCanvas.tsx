@@ -28,14 +28,18 @@ import {
 import {
   distance,
   findNearestWall,
+  findSmartGuide,
   formatAreaM2,
   formatMeters,
   getFloorplanBounds,
   lockWallAngle,
   pointInPolygon,
   polygonCentroid,
+  resolveWallStrokeColor,
   snapEndpointToWalls,
+  snapToGrid,
   wallLength,
+  type SmartGuideLine,
 } from './geometry';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { TouchLoupe } from './TouchLoupe';
@@ -50,6 +54,7 @@ interface FloorplanCanvasProps {
   tema: 'papel' | 'escuro';
   sunEnabled?: boolean;
   sunHour?: number;
+  onEmptyOpeningTap?: () => void;
   onViewportApiReady?: (api: {
     zoomIn: () => void;
     zoomOut: () => void;
@@ -59,10 +64,12 @@ interface FloorplanCanvasProps {
 }
 
 interface DrawPreview {
+  mode: 'comodo' | 'livre';
   start: Point;
   end: Point;
   snappedStart: boolean;
   snappedEnd: boolean;
+  guides: SmartGuideLine[];
   screenX: number;
   screenY: number;
 }
@@ -111,6 +118,7 @@ export function FloorplanCanvas({
   tema,
   sunEnabled = false,
   sunHour = 10,
+  onEmptyOpeningTap,
   onViewportApiReady,
 }: FloorplanCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -121,6 +129,8 @@ export function FloorplanCanvas({
   const isPinchingRef = useRef(false);
   const isPanningSingleRef = useRef(false);
   const lastPanPosRef = useRef<Point | null>(null);
+  const panStartClientRef = useRef<Point | null>(null);
+  const didPanDragRef = useRef(false);
 
   const projectId = useFloorplanStore((s) => s.projectId);
   const northAngleDeg = useFloorplanStore((s) => s.northAngleDeg);
@@ -129,6 +139,8 @@ export function FloorplanCanvas({
   const rooms = useFloorplanStore((s) => s.rooms);
   const furniture = useFloorplanStore((s) => s.furniture);
   const activeTool = useFloorplanStore((s) => s.activeTool);
+  const wallDrawMode = useFloorplanStore((s) => s.wallDrawMode);
+  const openingPlacementType = useFloorplanStore((s) => s.openingPlacementType);
   const showDimensions = useFloorplanStore((s) => s.showDimensions);
   const selectedWallId = useFloorplanStore((s) => s.selectedWallId);
   const selectedOpeningId = useFloorplanStore((s) => s.selectedOpeningId);
@@ -136,6 +148,7 @@ export function FloorplanCanvas({
   const selectedFurnitureId = useFloorplanStore((s) => s.selectedFurnitureId);
 
   const addWall = useFloorplanStore((s) => s.addWall);
+  const addRectangularRoom = useFloorplanStore((s) => s.addRectangularRoom);
   const addOpeningOnWall = useFloorplanStore((s) => s.addOpeningOnWall);
   const selectWall = useFloorplanStore((s) => s.selectWall);
   const selectOpening = useFloorplanStore((s) => s.selectOpening);
@@ -154,13 +167,16 @@ export function FloorplanCanvas({
       wall: isDark ? '#EDF3F7' : '#2B2D2F',
       wallSelected: '#D95D39',
       wallPreview: isDark ? '#68B0D8' : '#1D4E6B',
+      wallHighlightGlow: isDark ? '#58B4E8' : '#2563EB',
       openingStroke: isDark ? '#68B0D8' : '#1D4E6B',
       openingSelected: '#D95D39',
-      dimBg: isDark ? 'rgba(19, 41, 61, 0.92)' : 'rgba(255, 255, 255, 0.94)',
+      dimBg: isDark ? 'rgba(19, 41, 61, 0.94)' : 'rgba(255, 255, 255, 0.95)',
       dimText: isDark ? '#8ED0F5' : '#1D4E6B',
-      dimBorder: isDark ? 'rgba(226, 238, 248, 0.22)' : '#E2DDD2',
+      dimBorder: isDark ? 'rgba(226, 238, 248, 0.24)' : '#E2DDD2',
+      roomPillBg: isDark ? 'rgba(19, 41, 61, 0.86)' : 'rgba(255, 255, 255, 0.88)',
+      roomPillBorder: isDark ? 'rgba(142, 208, 245, 0.25)' : 'rgba(29, 78, 107, 0.18)',
       roomLabel: isDark ? '#F2F5F7' : '#2B2D2F',
-      roomArea: isDark ? '#B7CADB' : '#4E5358',
+      roomArea: isDark ? '#9BD4F5' : '#1D4E6B',
       cornerDot: isDark ? '#68B0D8' : '#1D4E6B',
     }),
     [isDark],
@@ -249,9 +265,10 @@ export function FloorplanCanvas({
     {
       onPinchStart: () => {
         isPinchingRef.current = true;
+        isPanningSingleRef.current = false;
         setDrawPreview(null);
       },
-      onPinch: ({ offset: [scale], origin: [ox, oy], delta: [, ] }) => {
+      onPinch: ({ offset: [scale], origin: [ox, oy] }) => {
         const containerRect = containerRef.current?.getBoundingClientRect();
         if (!containerRect) return;
         const cx = ox - containerRect.left;
@@ -309,10 +326,17 @@ export function FloorplanCanvas({
     return { x: evt.clientX, y: evt.clientY };
   };
 
+  const snapThresholdCm = Math.max(35, Math.round(28 / stageScale));
+
   const handleStageDown = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
     if (isPinchingRef.current) return;
     if ('touches' in e.evt && e.evt.touches.length >= 2) {
       setDrawPreview(null);
+      return;
+    }
+
+    // Se tocou diretamente em um móvel no modo Mover, deixa o próprio móvel arrastar/selecionar
+    if (activeTool === 'mover' && e.target !== e.target.getStage()) {
       return;
     }
 
@@ -321,20 +345,39 @@ export function FloorplanCanvas({
     const worldPt = clientToWorld(clientPt.x, clientPt.y);
 
     if (activeTool === 'parede') {
-      const startSnap = snapEndpointToWalls(worldPt, walls);
-      setDrawPreview({
-        start: startSnap.point,
-        end: startSnap.point,
-        snappedStart: startSnap.snappedToCorner,
-        snappedEnd: false,
-        screenX: clientPt.x,
-        screenY: clientPt.y,
-      });
+      if (wallDrawMode === 'comodo') {
+        const startSnap = snapEndpointToWalls(worldPt, walls, snapThresholdCm);
+        const startPt =
+          startSnap.snappedToCorner || startSnap.snappedToWall
+            ? startSnap.point
+            : snapToGrid(worldPt);
+        setDrawPreview({
+          mode: 'comodo',
+          start: startPt,
+          end: startPt,
+          snappedStart: startSnap.snappedToCorner || startSnap.snappedToWall,
+          snappedEnd: false,
+          guides: [],
+          screenX: clientPt.x,
+          screenY: clientPt.y,
+        });
+      } else {
+        const startSnap = snapEndpointToWalls(worldPt, walls, snapThresholdCm);
+        setDrawPreview({
+          mode: 'livre',
+          start: startSnap.point,
+          end: startSnap.point,
+          snappedStart: startSnap.snappedToCorner || startSnap.snappedToWall,
+          snappedEnd: false,
+          guides: [],
+          screenX: clientPt.x,
+          screenY: clientPt.y,
+        });
+      }
       return;
     }
 
     if (activeTool === 'abertura') {
-      // Verifica primeiro se tocou perto de uma abertura existente
       const clickedOpening = openings.find((op) => {
         const w = walls.find((wall) => wall.id === op.wallId);
         if (!w) return false;
@@ -343,18 +386,21 @@ export function FloorplanCanvas({
         const ux = (w.end.x - w.start.x) / len;
         const uy = (w.end.y - w.start.y) / len;
         const center = { x: w.start.x + ux * op.offsetCm, y: w.start.y + uy * op.offsetCm };
-        return distance(worldPt, center) <= Math.max(45, op.widthCm / 2 + 12);
+        return distance(worldPt, center) <= Math.max(48, op.widthCm / 2 + 14);
       });
       if (clickedOpening) {
         selectOpening(clickedOpening.id);
         return;
       }
 
-      const nearest = findNearestWall(worldPt, walls, 48);
+      const openingHitRadius = Math.max(55, Math.round(42 / stageScale));
+      const eligibleWalls = walls.filter((w) => wallLength(w) >= 60);
+      const nearest = findNearestWall(worldPt, eligibleWalls, openingHitRadius);
       if (nearest) {
-        addOpeningOnWall(nearest.wall.id, nearest.offsetCm, 'porta');
+        addOpeningOnWall(nearest.wall.id, nearest.offsetCm, openingPlacementType);
       } else {
         clearSelection();
+        onEmptyOpeningTap?.();
       }
       return;
     }
@@ -369,37 +415,11 @@ export function FloorplanCanvas({
       return;
     }
 
-    // Ferramenta Mover: permite selecionar abertura, parede, cômodo ou arrastar a prancheta
-    const hitOpening = openings.find((op) => {
-      const w = walls.find((wall) => wall.id === op.wallId);
-      if (!w) return false;
-      const len = wallLength(w);
-      if (len < 1) return false;
-      const ux = (w.end.x - w.start.x) / len;
-      const uy = (w.end.y - w.start.y) / len;
-      const center = { x: w.start.x + ux * op.offsetCm, y: w.start.y + uy * op.offsetCm };
-      return distance(worldPt, center) <= Math.max(40, op.widthCm / 2 + 10);
-    });
-    if (hitOpening) {
-      selectOpening(hitOpening.id);
-      return;
-    }
-
-    const hitWall = findNearestWall(worldPt, walls, 30);
-    if (hitWall) {
-      selectWall(hitWall.wall.id);
-      return;
-    }
-
-    const hitRoom = [...rooms].reverse().find((r) => pointInPolygon(worldPt, r.polygon));
-    if (hitRoom) {
-      selectRoom(hitRoom.id);
-      return;
-    }
-
-    clearSelection();
+    // Ferramenta Mover: começa sempre preparado para pan; toque curto (<= 8px) resolve seleção no pointerUp
     isPanningSingleRef.current = true;
     lastPanPosRef.current = clientPt;
+    panStartClientRef.current = clientPt;
+    didPanDragRef.current = false;
   };
 
   const handleStageMove = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
@@ -414,35 +434,112 @@ export function FloorplanCanvas({
 
     if (drawPreview && activeTool === 'parede') {
       const worldPt = clientToWorld(clientPt.x, clientPt.y);
+      if (drawPreview.mode === 'comodo') {
+        const endSnap = snapEndpointToWalls(worldPt, walls, Math.min(28, snapThresholdCm));
+        const endPt =
+          endSnap.snappedToCorner || endSnap.snappedToWall
+            ? endSnap.point
+            : snapToGrid(worldPt);
+        setDrawPreview({
+          ...drawPreview,
+          end: endPt,
+          snappedEnd: endSnap.snappedToCorner || endSnap.snappedToWall,
+          guides: [],
+          screenX: clientPt.x,
+          screenY: clientPt.y,
+        });
+        return;
+      }
+
       const locked = lockWallAngle(drawPreview.start, worldPt, 10);
-      const endSnap = snapEndpointToWalls(locked, walls);
-      setDrawPreview({
-        ...drawPreview,
-        end: endSnap.snappedToCorner ? endSnap.point : locked,
-        snappedEnd: endSnap.snappedToCorner,
-        screenX: clientPt.x,
-        screenY: clientPt.y,
-      });
+      const endSnap = snapEndpointToWalls(locked, walls, snapThresholdCm);
+      if (endSnap.snappedToCorner || endSnap.snappedToWall) {
+        setDrawPreview({
+          ...drawPreview,
+          end: endSnap.point,
+          snappedEnd: true,
+          guides: [],
+          screenX: clientPt.x,
+          screenY: clientPt.y,
+        });
+      } else {
+        const smart = findSmartGuide(locked, walls, 25);
+        setDrawPreview({
+          ...drawPreview,
+          end: smart.point,
+          snappedEnd: false,
+          guides: smart.guides,
+          screenX: clientPt.x,
+          screenY: clientPt.y,
+        });
+      }
       return;
     }
 
     if (isPanningSingleRef.current && lastPanPosRef.current) {
+      if (
+        panStartClientRef.current &&
+        distance(clientPt, panStartClientRef.current) > 8
+      ) {
+        didPanDragRef.current = true;
+      }
       const dx = clientPt.x - lastPanPosRef.current.x;
       const dy = clientPt.y - lastPanPosRef.current.y;
       lastPanPosRef.current = clientPt;
-      setStagePos((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
+      if (didPanDragRef.current) {
+        setStagePos((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
+      }
     }
   };
 
   const handleStageUp = () => {
     if (drawPreview && activeTool === 'parede') {
-      if (distance(drawPreview.start, drawPreview.end) >= 20) {
-        addWall(drawPreview.start, drawPreview.end);
+      if (drawPreview.mode === 'comodo') {
+        const w = Math.abs(drawPreview.end.x - drawPreview.start.x);
+        const h = Math.abs(drawPreview.end.y - drawPreview.start.y);
+        if (w >= 60 && h >= 60) {
+          addRectangularRoom(drawPreview.start, drawPreview.end);
+        }
+      } else if (distance(drawPreview.start, drawPreview.end) >= 20) {
+        addWall(drawPreview.start, drawPreview.end, snapThresholdCm);
       }
       setDrawPreview(null);
     }
+
+    if (
+      activeTool === 'mover' &&
+      isPanningSingleRef.current &&
+      !didPanDragRef.current &&
+      panStartClientRef.current
+    ) {
+      const worldPt = clientToWorld(panStartClientRef.current.x, panStartClientRef.current.y);
+      const hitOpening = openings.find((op) => {
+        const w = walls.find((wall) => wall.id === op.wallId);
+        if (!w) return false;
+        const len = wallLength(w);
+        if (len < 1) return false;
+        const ux = (w.end.x - w.start.x) / len;
+        const uy = (w.end.y - w.start.y) / len;
+        const center = { x: w.start.x + ux * op.offsetCm, y: w.start.y + uy * op.offsetCm };
+        return distance(worldPt, center) <= Math.max(42, op.widthCm / 2 + 10);
+      });
+      if (hitOpening) {
+        selectOpening(hitOpening.id);
+      } else {
+        const hitWall = findNearestWall(worldPt, walls, Math.max(28, Math.round(22 / stageScale)));
+        if (hitWall) {
+          selectWall(hitWall.wall.id);
+        } else {
+          // Não abre painel de pintura acidentalmente em Mover; apenas deseleciona
+          clearSelection();
+        }
+      }
+    }
+
     isPanningSingleRef.current = false;
     lastPanPosRef.current = null;
+    panStartClientRef.current = null;
+    didPanDragRef.current = false;
   };
 
   // Grade infinita cobrindo a tela atual
@@ -480,7 +577,6 @@ export function FloorplanCanvas({
     const matInfo = FLOOR_MATERIAL_INFO[room.floorMaterial];
     const fill = isDark ? matInfo.fillEscuro : matInfo.fillPapel;
     const flatPoints = room.polygon.flatMap((p) => [p.x, p.y]);
-    const center = polygonCentroid(room.polygon);
     const isSelected = room.id === selectedRoomId;
 
     return (
@@ -489,29 +585,57 @@ export function FloorplanCanvas({
           points={flatPoints}
           closed
           fill={fill}
-          stroke={isSelected ? '#D95D39' : room.wallColor}
+          stroke={isSelected ? '#D95D39' : resolveWallStrokeColor(room.wallColor, isDark)}
           strokeWidth={isSelected ? 8 : 3}
           opacity={isDark ? 0.92 : 0.95}
         />
+      </Group>
+    );
+  };
+
+  const renderRoomLabelPill = (room: Room) => {
+    const center = polygonCentroid(room.polygon);
+    const invScale = 1 / Math.max(0.45, Math.min(1.15, stageScale));
+    const nameFontSize = Math.max(11, Math.min(20, 12.5 * invScale));
+    const areaFontSize = Math.max(10, Math.min(17, 11 * invScale));
+    const pillW = Math.max(
+      96,
+      Math.max(room.name.length * nameFontSize * 0.62, 10 * areaFontSize * 0.65) + 22,
+    );
+    const pillH = nameFontSize + areaFontSize + 18;
+    const isSelected = room.id === selectedRoomId;
+
+    return (
+      <Group key={`lbl-${room.id}`} x={center.x} y={center.y} listening={false}>
+        <Rect
+          x={-pillW / 2}
+          y={-pillH / 2}
+          width={pillW}
+          height={pillH}
+          cornerRadius={12}
+          fill={palette.roomPillBg}
+          stroke={isSelected ? '#D95D39' : palette.roomPillBorder}
+          strokeWidth={isSelected ? 2.4 : 1.4}
+        />
         <Text
-          x={center.x - 90}
-          y={center.y - 18}
-          width={180}
+          x={-pillW / 2}
+          y={-pillH / 2 + 6}
+          width={pillW}
           align="center"
           text={room.name}
           fontFamily="Plus Jakarta Sans"
-          fontSize={Math.max(15, Math.min(26, 20 / Math.max(0.55, stageScale) * 0.72))}
+          fontSize={nameFontSize}
           fontStyle="bold"
           fill={palette.roomLabel}
         />
         <Text
-          x={center.x - 90}
-          y={center.y + 6}
-          width={180}
+          x={-pillW / 2}
+          y={-pillH / 2 + 6 + nameFontSize + 5}
+          width={pillW}
           align="center"
           text={formatAreaM2(room.areaM2)}
           fontFamily="JetBrains Mono"
-          fontSize={Math.max(13, Math.min(22, 16 / Math.max(0.55, stageScale) * 0.72))}
+          fontSize={areaFontSize}
           fontStyle="600"
           fill={palette.roomArea}
         />
@@ -627,6 +751,15 @@ export function FloorplanCanvas({
     );
   };
 
+  const planBounds = useMemo(() => getFloorplanBounds(walls), [walls]);
+  const planCenter = useMemo(
+    () => ({
+      x: (planBounds.minX + planBounds.maxX) / 2,
+      y: (planBounds.minY + planBounds.maxY) / 2,
+    }),
+    [planBounds],
+  );
+
   const renderDimensionLabel = (wall: Wall) => {
     const len = wallLength(wall);
     if (len < 30) return null;
@@ -635,10 +768,18 @@ export function FloorplanCanvas({
     const midY = (wall.start.y + wall.end.y) / 2;
     const ux = (wall.end.x - wall.start.x) / len;
     const uy = (wall.end.y - wall.start.y) / len;
-    // Normal apontando para fora/cima
-    const nx = -uy;
-    const ny = ux;
-    const offset = 30;
+    // Normal apontando para fora do centro da planta para não cobrir arcos de porta nem móveis
+    let nx = -uy;
+    let ny = ux;
+    const outX = midX - planCenter.x;
+    const outY = midY - planCenter.y;
+    if (outX * nx + outY * ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+
+    const hasSwingDoor = openings.some((o) => o.wallId === wall.id && o.type === 'porta');
+    const offset = hasSwingDoor ? 42 : 34;
     const label = formatMeters(len);
     const pillW = 68;
     const pillH = 22;
@@ -676,6 +817,23 @@ export function FloorplanCanvas({
   };
 
   const previewLength = drawPreview ? distance(drawPreview.start, drawPreview.end) : 0;
+  const previewRectW =
+    drawPreview && drawPreview.mode === 'comodo'
+      ? Math.abs(drawPreview.end.x - drawPreview.start.x)
+      : 0;
+  const previewRectH =
+    drawPreview && drawPreview.mode === 'comodo'
+      ? Math.abs(drawPreview.end.y - drawPreview.start.y)
+      : 0;
+  const previewRectAreaM2 = Number(((previewRectW * previewRectH) / 10000).toFixed(2));
+  const previewRectX =
+    drawPreview && drawPreview.mode === 'comodo'
+      ? Math.min(drawPreview.start.x, drawPreview.end.x)
+      : 0;
+  const previewRectY =
+    drawPreview && drawPreview.mode === 'comodo'
+      ? Math.min(drawPreview.start.y, drawPreview.end.y)
+      : 0;
 
   return (
     <div
@@ -722,7 +880,7 @@ export function FloorplanCanvas({
           ))}
         </Layer>
 
-        {/* Camada 2: Cômodos preenchidos */}
+        {/* Camada 2: Cômodos preenchidos (sem rótulos aqui para não sumirem atrás dos móveis) */}
         <Layer listening={false}>{rooms.map(renderRoom)}</Layer>
 
         {/* Camada 2.2: Feixes dourados de sol entrando pelas janelas */}
@@ -764,18 +922,38 @@ export function FloorplanCanvas({
           ))}
         </Layer>
 
-        {/* Camada 3: Paredes, aberturas e cotas */}
+        {/* Camada 3: Paredes, aberturas, destaques de Portas e cotas */}
         <Layer listening={false}>
+          {/* Realce azul convidativo nas paredes elegíveis quando Portas está ativo */}
+          {activeTool === 'abertura' &&
+            walls
+              .filter((w) => wallLength(w) >= 60)
+              .map((wall) => (
+                <Line
+                  key={`glow-${wall.id}`}
+                  points={[wall.start.x, wall.start.y, wall.end.x, wall.end.y]}
+                  stroke={palette.wallHighlightGlow}
+                  strokeWidth={wall.thicknessCm + 22}
+                  lineCap="round"
+                  opacity={isDark ? 0.34 : 0.24}
+                />
+              ))}
+
           {walls.map((wall) => {
             const segments = getWallSegmentsWithOpenings(wall, openings);
             const isSelected = wall.id === selectedWallId;
+            const wallColor = isSelected
+              ? palette.wallSelected
+              : activeTool === 'abertura' && wallLength(wall) >= 60
+                ? palette.wallHighlightGlow
+                : resolveWallStrokeColor(wall.color, isDark, palette.wall);
             return (
               <Fragment key={wall.id}>
                 {segments.map((seg, i) => (
                   <Line
                     key={`${wall.id}-s-${i}`}
                     points={[seg.start.x, seg.start.y, seg.end.x, seg.end.y]}
-                    stroke={isSelected ? palette.wallSelected : palette.wall}
+                    stroke={wallColor}
                     strokeWidth={wall.thicknessCm}
                     lineCap="square"
                   />
@@ -792,17 +970,63 @@ export function FloorplanCanvas({
               key={`pt-${pt.x}-${pt.y}`}
               x={pt.x}
               y={pt.y}
-              radius={5.5}
+              radius={activeTool === 'parede' ? 7.5 : 5.5}
               fill={palette.cornerDot}
-              opacity={activeTool === 'parede' ? 0.9 : 0.45}
+              opacity={activeTool === 'parede' ? 0.92 : 0.45}
             />
           ))}
+
+          {/* Rótulos dos cômodos sempre legíveis ACIMA dos móveis */}
+          {rooms.map(renderRoomLabelPill)}
 
           {/* Cotas automáticas */}
           {showDimensions && walls.map(renderDimensionLabel)}
 
-          {/* Pré-visualização da parede sendo desenhada */}
-          {drawPreview && (
+          {/* Guias inteligentes tracejadas (Smart Guides) */}
+          {drawPreview &&
+            drawPreview.guides.map((g, idx) => (
+              <Line
+                key={`guide-${idx}`}
+                points={[g.start.x, g.start.y, g.end.x, g.end.y]}
+                stroke={palette.wallHighlightGlow}
+                strokeWidth={2.5 / Math.max(0.5, stageScale)}
+                dash={[12, 8]}
+                opacity={0.85}
+              />
+            ))}
+
+          {/* Pré-visualização de Cômodo pronto (retângulo com área ao vivo) */}
+          {drawPreview && drawPreview.mode === 'comodo' && (
+            <Group>
+              <Rect
+                x={previewRectX}
+                y={previewRectY}
+                width={previewRectW}
+                height={previewRectH}
+                fill={isDark ? 'rgba(104, 176, 216, 0.22)' : 'rgba(29, 78, 107, 0.14)'}
+                stroke={palette.wallPreview}
+                strokeWidth={12}
+                dash={[20, 12]}
+              />
+              <Circle
+                x={drawPreview.start.x}
+                y={drawPreview.start.y}
+                radius={9}
+                fill={drawPreview.snappedStart ? '#3E7B5B' : palette.wallPreview}
+              />
+              <Circle
+                x={drawPreview.end.x}
+                y={drawPreview.end.y}
+                radius={11}
+                fill={drawPreview.snappedEnd ? '#3E7B5B' : '#D95D39'}
+                stroke="#FFFFFF"
+                strokeWidth={3}
+              />
+            </Group>
+          )}
+
+          {/* Pré-visualização da parede livre sendo desenhada */}
+          {drawPreview && drawPreview.mode === 'livre' && (
             <Group>
               <Line
                 points={[
@@ -846,20 +1070,54 @@ export function FloorplanCanvas({
             className="text-base font-bold"
             style={{ color: palette.wallPreview }}
           >
-            Arraste o dedo para traçar uma parede
+            {wallDrawMode === 'comodo'
+              ? 'Arraste na diagonal para criar um cômodo'
+              : 'Arraste o dedo para traçar uma parede'}
           </p>
           <p
             className="mt-1 text-xs leading-relaxed"
             style={{ color: 'var(--texto-suave)' }}
           >
-            Feche 4 paredes para o cômodo mostrar a área em m² sozinho.
+            {wallDrawMode === 'comodo'
+              ? 'As 4 paredes e a área em m² aparecem na hora.'
+              : 'Encaixe os cantos para fechar o espaço e ver o m².'}
           </p>
         </div>
       )}
 
-      {/* Lupa flutuante acima do dedo ao desenhar */}
+      {/* Medida ao vivo acima do dedo ao arrastar um Cômodo pronto */}
+      {drawPreview && drawPreview.mode === 'comodo' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed z-40 rounded-full border px-3 py-1.5 text-xs font-bold shadow-lg"
+          style={{
+            left: `${Math.max(12, Math.min(size.width - 210, drawPreview.screenX - 95))}px`,
+            top: `${Math.max(64, drawPreview.screenY - 58)}px`,
+            backgroundColor: 'var(--bg-superficie)',
+            borderColor:
+              previewRectW >= 60 && previewRectH >= 60
+                ? 'var(--musgo)'
+                : 'var(--borda-forte)',
+            color:
+              previewRectW >= 60 && previewRectH >= 60
+                ? 'var(--primaria)'
+                : 'var(--texto-suave)',
+          }}
+        >
+          <span className="numero-medida">
+            {formatMeters(previewRectW).replace(' m', '')} × {formatMeters(previewRectH)}
+          </span>
+          {previewRectW >= 60 && previewRectH >= 60 && (
+            <span className="numero-medida ml-1.5" style={{ color: 'var(--musgo)' }}>
+              · {formatAreaM2(previewRectAreaM2)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Lupa flutuante acima do dedo ao desenhar parede livre */}
       <TouchLoupe
-        visible={Boolean(drawPreview)}
+        visible={Boolean(drawPreview && drawPreview.mode === 'livre')}
         screenX={drawPreview?.screenX ?? 0}
         screenY={drawPreview?.screenY ?? 0}
         lengthCm={previewLength}

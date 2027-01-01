@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   buildRectangularWalls,
   detectRooms,
+  findSmartGuide,
   formatAreaM2,
   formatMeters,
   lockWallAngle,
   pointInPolygon,
   polygonAreaM2,
+  resolveWallStrokeColor,
   snapEndpointToWalls,
   snapToGrid,
+  wallTouchesRoom,
 } from './geometry';
 import type { Wall } from '../../types/floorplan';
 
@@ -36,7 +39,7 @@ describe('geometry — TraçoLab', () => {
     expect(diag.x).toBe(200);
   });
 
-  it('une automaticamente pontas de paredes próximas (<= 20 cm)', () => {
+  it('une automaticamente pontas de paredes próximas (até 35 cm) e corpo de parede em T', () => {
     const walls: Wall[] = [
       {
         id: 'w1',
@@ -48,13 +51,19 @@ describe('geometry — TraçoLab', () => {
       },
     ];
 
-    const perto = snapEndpointToWalls({ x: 388, y: 12 }, walls, 20);
-    expect(perto.snappedToCorner).toBe(true);
-    expect(perto.point).toEqual({ x: 400, y: 0 });
+    const pertoPonta = snapEndpointToWalls({ x: 372, y: 18 }, walls, 35);
+    expect(pertoPonta.snappedToCorner).toBe(true);
+    expect(pertoPonta.point).toEqual({ x: 400, y: 0 });
 
-    const longe = snapEndpointToWalls({ x: 350, y: 50 }, walls, 20);
+    const pertoCorpo = snapEndpointToWalls({ x: 200, y: 22 }, walls, 35);
+    expect(pertoCorpo.snappedToCorner).toBe(false);
+    expect(pertoCorpo.snappedToWall).toBe(true);
+    expect(pertoCorpo.point).toEqual({ x: 200, y: 0 });
+
+    const longe = snapEndpointToWalls({ x: 200, y: 80 }, walls, 35);
     expect(longe.snappedToCorner).toBe(false);
-    expect(longe.point).toEqual({ x: 350, y: 50 });
+    expect(longe.snappedToWall).toBe(false);
+    expect(longe.point).toEqual({ x: 200, y: 80 });
   });
 
   it('calcula área exata em m² pela fórmula de Shoelace', () => {
@@ -76,6 +85,51 @@ describe('geometry — TraçoLab', () => {
     expect(rooms).toHaveLength(1);
     expect(rooms[0].areaM2).toBe(12);
     expect(pointInPolygon({ x: 200, y: 150 }, rooms[0].polygon)).toBe(true);
+  });
+
+  it('fecha cômodo com 4 paredes mesmo com pontas até 35 cm desalinhadas via snap e detecta junção em T com 10 cm de folga', () => {
+    const walls: Wall[] = [];
+    const pushSnapped = (id: string, rawStart: { x: number; y: number }, rawEnd: { x: number; y: number }) => {
+      const s = snapEndpointToWalls(rawStart, walls, 35);
+      const e = snapEndpointToWalls(rawEnd, walls, 35);
+      walls.push({ id, start: s.point, end: e.point, thicknessCm: 15, heightCm: 280, color: '#2B2D2F' });
+    };
+    pushSnapped('w1', { x: 0, y: 0 }, { x: 400, y: 0 });
+    pushSnapped('w2', { x: 418, y: 20 }, { x: 400, y: 300 });
+    pushSnapped('w3', { x: 382, y: 315 }, { x: 0, y: 300 });
+    pushSnapped('w4', { x: -18, y: 285 }, { x: 15, y: 15 });
+
+    const rooms = detectRooms(walls);
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].areaM2).toBe(12);
+
+    // Divisória em T com folga de 10 cm nas duas pontas ainda fecha dois cômodos
+    const withImpreciseT: Wall[] = [
+      ...walls,
+      {
+        id: 'div-t',
+        start: { x: 200, y: 10 },
+        end: { x: 200, y: 290 },
+        thicknessCm: 15,
+        heightCm: 280,
+        color: '#2B2D2F',
+      },
+    ];
+    const dividedRooms = detectRooms(withImpreciseT);
+    expect(dividedRooms).toHaveLength(2);
+  });
+
+  it('gera guias de alinhamento inteligente (smart guides) e identifica paredes de um cômodo', () => {
+    const walls = buildRectangularWalls(400, 300, 0, 0);
+    const rooms = detectRooms(walls);
+    const guide = findSmartGuide({ x: 388, y: 500 }, walls, 25);
+    expect(guide.point.x).toBe(400);
+    expect(guide.guides.length).toBeGreaterThanOrEqual(1);
+
+    expect(wallTouchesRoom(walls[0], rooms[0])).toBe(true);
+    expect(resolveWallStrokeColor('#D95D39', true)).toBe('#D95D39');
+    expect(resolveWallStrokeColor('#2B2D2F', true)).toBe('#EDF3F7');
+    expect(resolveWallStrokeColor('#D95D39', false)).toBe('#D95D39');
   });
 
   it('detecta dois cômodos ao dividir um retângulo com parede interna', () => {

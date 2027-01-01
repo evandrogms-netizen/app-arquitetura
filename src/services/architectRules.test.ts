@@ -43,6 +43,29 @@ describe('architectRules — Revisor Offline', () => {
     expect(winAlert?.title).toContain('sem janela');
   });
 
+  it('avisa quando há cômodo fechado mas nenhuma porta na planta', () => {
+    const project = makeBaseProject(400, 300);
+    const eastWall = project.walls[1];
+    project.openings = [
+      {
+        id: 'win-only',
+        wallId: eastWall.id,
+        type: 'janela',
+        offsetCm: 150,
+        widthCm: 120,
+        heightCm: 120,
+        swingSide: 1,
+        hingeSide: 1,
+      },
+    ];
+    const result = analyzeFloorplan(project);
+
+    const doorAlert = result.items.find((i) => i.id === 'sem-porta' && i.level === 'aviso');
+    expect(doorAlert).toBeDefined();
+    expect(doorAlert?.message).toContain('Portas');
+    expect(result.items.some((i) => i.id === 'elogio-portas')).toBe(false);
+  });
+
   it('avisa quando o giro de abertura de uma porta colide com um móvel', () => {
     const project = makeBaseProject(400, 300);
     const northWall = project.walls[0];
