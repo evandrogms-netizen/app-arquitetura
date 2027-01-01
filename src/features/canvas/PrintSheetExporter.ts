@@ -2,15 +2,13 @@ import {
   FLOOR_MATERIAL_INFO,
   type FloorplanProject,
   type FurnitureItem,
-  type Opening,
-  type Point,
-  type Wall,
 } from '../../types/floorplan';
 import { findCatalogItem } from '../../data/furnitureCatalog';
 import {
   formatAreaM2,
   formatMeters,
   getFloorplanBounds,
+  getWallSegmentsWithOpenings as getWallSegments,
   polygonCentroid,
   resolveWallStrokeColor,
   wallLength,
@@ -20,39 +18,6 @@ export type SheetStyle = 'papel' | 'blueprint';
 
 const SHEET_W = 2400;
 const SHEET_H = 1600;
-
-function getWallSegments(
-  wall: Wall,
-  openings: Opening[],
-): Array<{ start: Point; end: Point }> {
-  const len = wallLength(wall);
-  if (len < 1) return [];
-  const wallOps = openings
-    .filter((o) => o.wallId === wall.id)
-    .map((o) => ({
-      a: Math.max(0, o.offsetCm - o.widthCm / 2),
-      b: Math.min(len, o.offsetCm + o.widthCm / 2),
-    }))
-    .sort((x, y) => x.a - y.a);
-
-  if (wallOps.length === 0) return [{ start: wall.start, end: wall.end }];
-
-  const ux = (wall.end.x - wall.start.x) / len;
-  const uy = (wall.end.y - wall.start.y) / len;
-  const at = (d: number): Point => ({
-    x: wall.start.x + ux * d,
-    y: wall.start.y + uy * d,
-  });
-
-  const segments: Array<{ start: Point; end: Point }> = [];
-  let cursor = 0;
-  for (const op of wallOps) {
-    if (op.a > cursor + 1) segments.push({ start: at(cursor), end: at(op.a) });
-    cursor = Math.max(cursor, op.b);
-  }
-  if (cursor < len - 1) segments.push({ start: at(cursor), end: at(len) });
-  return segments;
-}
 
 function drawFurnitureOnCtx(
   ctx: CanvasRenderingContext2D,
@@ -136,6 +101,39 @@ function drawFurnitureOnCtx(
       ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
       ctx.stroke();
     }
+  } else if (shape === 'pool-round') {
+    const r = Math.min(hw, hd);
+    ctx.fillStyle = '#E6E1D6';
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = fill;
+    ctx.beginPath(); ctx.arc(0, 0, Math.max(8, r - 14), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  } else if (shape === 'person') {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, hw, hd, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#F1CBA9';
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.min(14, Math.min(hw, hd) * 0.6), 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+  } else if (shape === 'rug') {
+    ctx.globalAlpha = 0.88;
+    if (catalog?.variant === 'round') {
+      ctx.beginPath(); ctx.arc(0, 0, Math.min(hw, hd), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else {
+      ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+      ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+    }
+    ctx.globalAlpha = 1;
+  } else if (shape === 'pergola') {
+    ctx.globalAlpha = 0.28;
+    ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.globalAlpha = 0.7;
+    ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+    for (let i = 1; i <= 5; i++) {
+      const lx = -hw + (i * item.widthCm) / 6;
+      ctx.beginPath(); ctx.moveTo(lx, -hd); ctx.lineTo(lx, hd); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
   } else {
     ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
     ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
@@ -145,6 +143,8 @@ function drawFurnitureOnCtx(
       ctx.fillRect(-hw, -hd, item.widthCm, 20);
       ctx.globalAlpha = 1;
       ctx.strokeRect(-hw, -hd, item.widthCm, 20);
+    } else if (shape === 'roof-detail' || shape === 'instrument' || shape === 'sports' || shape === 'pet' || shape === 'moto' || shape === 'boat' || shape === 'decor' || shape === 'fountain' || shape === 'bed-bunk') {
+      ctx.beginPath(); ctx.moveTo(-hw + 8, 0); ctx.lineTo(hw - 8, 0); ctx.stroke();
     }
   }
 
@@ -266,8 +266,17 @@ export function renderPrintSheetCanvas(
     ctx.fillText(formatAreaM2(room.areaM2), c.x, c.y + 14);
   }
 
-  // Móveis
-  for (const mov of project.furniture) {
+  // Móveis ordenados (tapetes embaixo -> móveis -> coberturas/telhados em cima)
+  const sortedFurniture = [...project.furniture].sort((a, b) => {
+    const rank = (id: string) => {
+      const sh = findCatalogItem(id)?.shape;
+      if (sh === 'rug' || sh === 'bath-rug') return 0;
+      if (sh === 'pergola' || sh === 'roof-detail') return 2;
+      return 1;
+    };
+    return rank(a.catalogId) - rank(b.catalogId);
+  });
+  for (const mov of sortedFurniture) {
     drawFurnitureOnCtx(ctx, mov, wallColor, textColor);
   }
 

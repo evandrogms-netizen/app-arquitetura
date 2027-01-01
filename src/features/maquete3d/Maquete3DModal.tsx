@@ -7,6 +7,7 @@ import {
   Box,
   Camera,
   Footprints,
+  Home,
   Layers,
   RotateCcw,
   RotateCw,
@@ -15,6 +16,8 @@ import {
 } from 'lucide-react';
 import {
   FLOOR_MATERIAL_INFO,
+  ROOF_COLOR_SWATCHES,
+  ROOF_STYLES,
   type FloorplanProject,
 } from '../../types/floorplan';
 import { resolveWallStrokeColor, wallLength } from '../canvas/geometry';
@@ -22,6 +25,7 @@ import { computeBrazilSunState } from '../sun/sunMath';
 import { SunControlBar } from '../sun/SunControlBar';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { buildFurnitureMesh } from './furniture3D';
+import { buildRoofMesh } from './roof3D';
 import {
   cmToMeters,
   computeProjectBoundingSphere,
@@ -87,11 +91,14 @@ export default function Maquete3DModal({
 
   const northAngleDeg = useFloorplanStore((s) => s.northAngleDeg);
   const rotateNorth45 = useFloorplanStore((s) => s.rotateNorth45);
+  const roof = useFloorplanStore((s) => s.roof);
+  const setRoof = useFloorplanStore((s) => s.setRoof);
 
   const [mode, setMode] = useState<ViewMode>('maquete');
   const [webglError, setWebglError] = useState(false);
   const [photoMsg, setPhotoMsg] = useState('');
   const [sunOpen, setSunOpen] = useState(false);
+  const [roofOpen, setRoofOpen] = useState(false);
   const [sunHour, setSunHour] = useState(10);
   const [sunPlaying, setSunPlaying] = useState(false);
 
@@ -344,12 +351,20 @@ export default function Maquete3DModal({
         }
       }
 
-      // 35 móveis low-poly em escala real
+      // 280+ móveis low-poly em escala real
       for (const item of project.furniture) {
         const pos = toWorld3D({ x: item.x, y: item.y }, centerCm);
         const meshGroup = buildFurnitureMesh(item);
         meshGroup.position.set(pos.x, 0.01, pos.z);
         root.add(meshGroup);
+      }
+
+      // Telhado real da casa inteira (oculto automaticamente em Corte e Passear)
+      if (activeMode === 'maquete') {
+        const roofGroup = buildRoofMesh({ ...project, roof }, centerCm);
+        if (roofGroup) {
+          root.add(roofGroup);
+        }
       }
 
       // Libera materiais base temporários não usados diretamente
@@ -359,7 +374,7 @@ export default function Maquete3DModal({
       windowGlassMat.dispose();
       windowFrameMat.dispose();
     },
-    [isDark, project],
+    [isDark, project, roof],
   );
 
   // Inicialização única do Three.js + limpeza rigorosa ao fechar
@@ -584,11 +599,39 @@ export default function Maquete3DModal({
           {!webglError && (
             <>
               <button
+                id="botao-telhado-3d"
+                type="button"
+                onClick={() => {
+                  setRoofOpen((prev) => !prev);
+                  setSunOpen(false);
+                }}
+                aria-pressed={roofOpen}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-2xl border px-2.5 py-2 text-xs font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                style={{
+                  backgroundColor: roofOpen || (roof.visible && roof.style !== 'nenhum')
+                    ? 'var(--primaria)'
+                    : 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
+                  borderColor: roofOpen || (roof.visible && roof.style !== 'nenhum')
+                    ? 'var(--primaria)'
+                    : 'var(--borda)',
+                  color: roofOpen || (roof.visible && roof.style !== 'nenhum')
+                    ? '#FFFFFF'
+                    : 'var(--primaria)',
+                }}
+              >
+                <Home className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Telhado</span>
+              </button>
+
+              <button
                 id="botao-sol-3d"
                 type="button"
-                onClick={() => setSunOpen((prev) => !prev)}
+                onClick={() => {
+                  setSunOpen((prev) => !prev);
+                  setRoofOpen(false);
+                }}
                 aria-pressed={sunOpen}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-2xl border px-3 py-2 text-xs font-bold shadow-sm backdrop-blur-md transition active:scale-95"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-2xl border px-2.5 py-2 text-xs font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
                   backgroundColor: sunOpen
                     ? '#D95D39'
@@ -679,6 +722,77 @@ export default function Maquete3DModal({
           style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}
         >
           <div className="mx-auto flex max-w-md flex-col gap-2">
+            {roofOpen && (
+              <div className="card-papel flex flex-col gap-2 rounded-2xl p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">Telhado da casa</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRoof({
+                        visible: !roof.visible,
+                        style: roof.style === 'nenhum' ? 'duas-aguas' : roof.style,
+                      })
+                    }
+                    className="rounded-xl px-3 py-1.5 text-[11px] font-bold active:scale-95"
+                    style={{
+                      backgroundColor: roof.visible && roof.style !== 'nenhum' ? 'var(--musgo)' : 'var(--bg-app)',
+                      color: roof.visible && roof.style !== 'nenhum' ? '#FFFFFF' : 'var(--texto)',
+                      border: '1px solid var(--borda)',
+                    }}
+                  >
+                    {roof.visible && roof.style !== 'nenhum' ? 'Ligado' : 'Desligado'}
+                  </button>
+                </div>
+
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                  {ROOF_STYLES.map((st) => {
+                    const active = roof.style === st.id && (st.id === 'nenhum' ? !roof.visible : roof.visible);
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() =>
+                          setRoof({
+                            style: st.id,
+                            visible: st.id !== 'nenhum',
+                          })
+                        }
+                        className="shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap active:scale-95"
+                        style={{
+                          backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
+                          borderColor: active ? 'var(--primaria)' : 'var(--borda)',
+                          color: active ? '#FFFFFF' : 'var(--texto)',
+                        }}
+                      >
+                        {st.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                  {ROOF_COLOR_SWATCHES.map((sw) => {
+                    const active = roof.color.toLowerCase() === sw.hex.toLowerCase();
+                    return (
+                      <button
+                        key={sw.id}
+                        type="button"
+                        aria-label={`Cor do telhado ${sw.label}`}
+                        title={sw.label}
+                        onClick={() => setRoof({ color: sw.hex, visible: true })}
+                        className="h-8 w-8 shrink-0 rounded-full border-2 active:scale-95"
+                        style={{
+                          backgroundColor: sw.hex,
+                          borderColor: active ? 'var(--terracota)' : 'rgba(0,0,0,0.2)',
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {sunOpen && (
               <SunControlBar
                 hour={sunHour}

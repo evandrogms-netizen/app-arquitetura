@@ -13,7 +13,15 @@ import {
   snapToGrid,
   wallTouchesRoom,
 } from './geometry';
-import type { Wall } from '../../types/floorplan';
+import {
+  ARCHITECTURAL_COLOR_SWATCHES,
+  FLOOR_MATERIAL_INFO,
+  OPENING_CATALOG,
+  ROOF_COLOR_SWATCHES,
+  ROOF_STYLES,
+  ROOM_KIND_LABELS,
+  type Wall,
+} from '../../types/floorplan';
 
 describe('geometry — TraçoLab', () => {
   it('faz encaixe magnético (snap) na grade de 10 em 10 cm', () => {
@@ -178,5 +186,17 @@ describe('geometry — TraçoLab', () => {
       { id: 'd3', start: { x: 0, y: 300 }, end: { x: 200, y: 300 }, thicknessCm: 15, heightCm: 280, color: '#2B2D2F' },
     ];
     expect(detectRooms(disconnected)).toEqual([]);
+  });
+
+  it('expõe 12 tipos de abertura/portões, 24 cômodos, 20 pisos, 8 telhados e 24 cores', () => {
+    expect(OPENING_CATALOG).toHaveLength(12);
+    expect(OPENING_CATALOG.filter((o) => o.group === 'portoes')).toHaveLength(4);
+    expect(OPENING_CATALOG.filter((o) => o.group === 'janelas')).toHaveLength(3);
+    expect(OPENING_CATALOG.filter((o) => o.group === 'portas')).toHaveLength(5);
+    expect(Object.keys(ROOM_KIND_LABELS)).toHaveLength(24);
+    expect(Object.keys(FLOOR_MATERIAL_INFO)).toHaveLength(20);
+    expect(ROOF_STYLES).toHaveLength(8);
+    expect(ROOF_COLOR_SWATCHES).toHaveLength(10);
+    expect(ARCHITECTURAL_COLOR_SWATCHES).toHaveLength(24);
   });
 });

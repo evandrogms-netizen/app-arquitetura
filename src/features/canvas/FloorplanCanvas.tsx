@@ -32,6 +32,7 @@ import {
   formatAreaM2,
   formatMeters,
   getFloorplanBounds,
+  getWallSegmentsWithOpenings,
   lockWallAngle,
   pointInPolygon,
   polygonCentroid,
@@ -44,6 +45,8 @@ import {
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { TouchLoupe } from './TouchLoupe';
 import { FurnitureShape } from './FurnitureShapes';
+import { findCatalogItem } from '../../data/furnitureCatalog';
+import { computeRoofFootprint } from '../maquete3d/sceneMath';
 import { analyzeWindowSunlight } from '../sun/sunMath';
 
 const MIN_SCALE = 0.22;
@@ -74,46 +77,6 @@ interface DrawPreview {
   screenY: number;
 }
 
-function getWallSegmentsWithOpenings(
-  wall: Wall,
-  openings: Opening[],
-): Array<{ start: Point; end: Point }> {
-  const len = wallLength(wall);
-  if (len < 1) return [];
-  const wallOps = openings
-    .filter((o) => o.wallId === wall.id)
-    .map((o) => ({
-      a: Math.max(0, o.offsetCm - o.widthCm / 2),
-      b: Math.min(len, o.offsetCm + o.widthCm / 2),
-    }))
-    .sort((x, y) => x.a - y.a);
-
-  if (wallOps.length === 0) return [{ start: wall.start, end: wall.end }];
-
-  const ux = (wall.end.x - wall.start.x) / len;
-  const uy = (wall.end.y - wall.start.y) / len;
-  const at = (d: number): Point => ({
-    x: wall.start.x + ux * d,
-    y: wall.start.y + uy * d,
-  });
-
-  const segments: Array<{ start: Point; end: Point }> = [];
-  let cursor = 0;
-
-  for (const op of wallOps) {
-    if (op.a > cursor + 1) {
-      segments.push({ start: at(cursor), end: at(op.a) });
-    }
-    cursor = Math.max(cursor, op.b);
-  }
-
-  if (cursor < len - 1) {
-    segments.push({ start: at(cursor), end: at(len) });
-  }
-
-  return segments;
-}
-
 export function FloorplanCanvas({
   tema,
   sunEnabled = false,
@@ -134,6 +97,7 @@ export function FloorplanCanvas({
 
   const projectId = useFloorplanStore((s) => s.projectId);
   const northAngleDeg = useFloorplanStore((s) => s.northAngleDeg);
+  const roof = useFloorplanStore((s) => s.roof);
   const walls = useFloorplanStore((s) => s.walls);
   const openings = useFloorplanStore((s) => s.openings);
   const rooms = useFloorplanStore((s) => s.rooms);
@@ -677,59 +641,64 @@ export function FloorplanCanvas({
           fill={palette.bg}
         />
 
-        {op.type === 'porta' && (
-          <Group
-            scaleX={op.hingeSide}
-            scaleY={op.swingSide}
-          >
-            {/* Arco técnico de abertura 90° */}
+        {(op.type === 'porta' || op.type === 'porta-pivotante' || op.type === 'portao-social') && (
+          <Group scaleX={op.hingeSide} scaleY={op.swingSide}>
             <Arc
-              x={-halfW}
+              x={op.type === 'porta-pivotante' ? -halfW + 18 : -halfW}
               y={0}
-              innerRadius={op.widthCm}
-              outerRadius={op.widthCm}
+              innerRadius={op.type === 'porta-pivotante' ? op.widthCm - 18 : op.widthCm}
+              outerRadius={op.type === 'porta-pivotante' ? op.widthCm - 18 : op.widthCm}
               angle={90}
               rotation={0}
               stroke={strokeColor}
               strokeWidth={isSelected ? 3.5 : 2.2}
               dash={[8, 6]}
             />
-            {/* Folha da porta */}
             <Line
-              points={[-halfW, 0, -halfW, op.widthCm]}
+              points={[
+                op.type === 'porta-pivotante' ? -halfW + 18 : -halfW,
+                0,
+                op.type === 'porta-pivotante' ? -halfW + 18 : -halfW,
+                op.type === 'porta-pivotante' ? op.widthCm - 18 : op.widthCm,
+              ]}
               stroke={strokeColor}
-              strokeWidth={isSelected ? 7 : 5}
+              strokeWidth={isSelected ? 7 : op.type === 'portao-social' ? 6 : 5}
               lineCap="round"
             />
-            {/* Ponto da dobradiça */}
-            <Circle x={-halfW} y={0} radius={5} fill={strokeColor} />
+            <Circle x={op.type === 'porta-pivotante' ? -halfW + 18 : -halfW} y={0} radius={5} fill={strokeColor} />
           </Group>
         )}
 
-        {op.type === 'porta-correr' && (
+        {(op.type === 'porta-dupla' || op.type === 'portao-duplo') && (
+          <Group scaleY={op.swingSide}>
+            <Arc x={-halfW} y={0} innerRadius={halfW} outerRadius={halfW} angle={90} rotation={0} stroke={strokeColor} strokeWidth={2} dash={[7, 5]} />
+            <Arc x={halfW} y={0} innerRadius={halfW} outerRadius={halfW} angle={90} rotation={90} stroke={strokeColor} strokeWidth={2} dash={[7, 5]} />
+            <Line points={[-halfW, 0, -halfW, halfW]} stroke={strokeColor} strokeWidth={op.type === 'portao-duplo' ? 6 : 4.5} lineCap="round" />
+            <Line points={[halfW, 0, halfW, halfW]} stroke={strokeColor} strokeWidth={op.type === 'portao-duplo' ? 6 : 4.5} lineCap="round" />
+          </Group>
+        )}
+
+        {(op.type === 'porta-correr' || op.type === 'portao-correr') && (
           <Group>
-            <Line
-              points={[-halfW, -5, 4, -5]}
-              stroke={strokeColor}
-              strokeWidth={isSelected ? 6 : 4.5}
-              lineCap="round"
-            />
-            <Line
-              points={[-4, 5, halfW, 5]}
-              stroke={strokeColor}
-              strokeWidth={isSelected ? 6 : 4.5}
-              lineCap="round"
-            />
-            <Line
-              points={[-halfW, 0, halfW, 0]}
-              stroke={strokeColor}
-              strokeWidth={1.5}
-              dash={[6, 5]}
-            />
+            <Line points={[-halfW, -5, 4, -5]} stroke={strokeColor} strokeWidth={op.type === 'portao-correr' ? 7 : 4.5} lineCap="round" />
+            <Line points={[-4, 5, halfW, 5]} stroke={strokeColor} strokeWidth={op.type === 'portao-correr' ? 7 : 4.5} lineCap="round" />
+            <Line points={[-halfW, 0, halfW, 0]} stroke={strokeColor} strokeWidth={1.6} dash={[6, 5]} />
           </Group>
         )}
 
-        {op.type === 'janela' && (
+        {op.type === 'portao-garagem' && (
+          <Group>
+            <Rect x={-halfW} y={-wall.thicknessCm / 2 + 1} width={op.widthCm} height={wall.thicknessCm - 2} stroke={strokeColor} strokeWidth={2.8} fill={isDark ? 'rgba(217,93,57,0.22)' : 'rgba(29,78,107,0.16)'} />
+            <Line points={[-halfW, -18, halfW, -18]} stroke={strokeColor} strokeWidth={1.8} dash={[10, 6]} />
+            <Line points={[-halfW, 18, halfW, 18]} stroke={strokeColor} strokeWidth={1.8} dash={[10, 6]} />
+          </Group>
+        )}
+
+        {op.type === 'vao-aberto' && (
+          <Line points={[-halfW, 0, halfW, 0]} stroke={strokeColor} strokeWidth={1.8} dash={[10, 8]} opacity={0.6} />
+        )}
+
+        {(op.type === 'janela' || op.type === 'janela-grande' || op.type === 'janela-alta') && (
           <Group>
             <Rect
               x={-halfW}
@@ -737,14 +706,11 @@ export function FloorplanCanvas({
               width={op.widthCm}
               height={wall.thicknessCm - 4}
               stroke={strokeColor}
-              strokeWidth={isSelected ? 3.5 : 2.4}
+              strokeWidth={isSelected ? 3.5 : op.type === 'janela-grande' ? 3 : 2.2}
+              dash={op.type === 'janela-alta' ? [6, 4] : undefined}
               fill={isDark ? 'rgba(104, 176, 216, 0.25)' : 'rgba(168, 216, 234, 0.45)'}
             />
-            <Line
-              points={[-halfW, 0, halfW, 0]}
-              stroke={strokeColor}
-              strokeWidth={isSelected ? 3.5 : 2}
-            />
+            <Line points={[-halfW, 0, halfW, 0]} stroke={strokeColor} strokeWidth={isSelected ? 3.5 : 2} />
           </Group>
         )}
       </Group>
@@ -907,20 +873,50 @@ export function FloorplanCanvas({
           </Layer>
         )}
 
-        {/* Camada 2.5: Móveis e itens de área externa em escala real */}
+        {/* Camada 2.5: Móveis ordenados (tapetes embaixo -> móveis -> coberturas/telhados em cima) */}
         <Layer listening={activeTool === 'mover'}>
-          {furniture.map((item) => (
-            <FurnitureShape
-              key={item.id}
-              item={item}
-              isSelected={item.id === selectedFurnitureId}
-              isDark={isDark}
-              draggable={activeTool === 'mover'}
-              onSelect={() => selectFurniture(item.id)}
-              onDragEnd={(x, y) => moveFurniture(item.id, x, y, true)}
-            />
-          ))}
+          {[...furniture]
+            .sort((a, b) => {
+              const rank = (id: string) => {
+                const sh = findCatalogItem(id)?.shape;
+                if (sh === 'rug' || sh === 'bath-rug') return 0;
+                if (sh === 'pergola' || sh === 'roof-detail') return 2;
+                return 1;
+              };
+              return rank(a.catalogId) - rank(b.catalogId);
+            })
+            .map((item) => (
+              <FurnitureShape
+                key={item.id}
+                item={item}
+                isSelected={item.id === selectedFurnitureId}
+                isDark={isDark}
+                draggable={activeTool === 'mover'}
+                onSelect={() => selectFurniture(item.id)}
+                onDragEnd={(x, y) => moveFurniture(item.id, x, y, true)}
+              />
+            ))}
         </Layer>
+
+        {/* Camada 2.8: Projeção opcional do beiral do telhado */}
+        {roof?.visible && roof.style !== 'nenhum' && (() => {
+          const fp = computeRoofFootprint(walls, rooms, roof.style === 'colonial' ? 70 : 40);
+          if (!fp) return null;
+          return (
+            <Layer listening={false}>
+              <Rect
+                x={fp.minX}
+                y={fp.minY}
+                width={fp.widthCm}
+                height={fp.depthCm}
+                stroke={roof.color}
+                strokeWidth={3.5}
+                dash={[18, 12]}
+                opacity={0.7}
+              />
+            </Layer>
+          );
+        })()}
 
         {/* Camada 3: Paredes, aberturas, destaques de Portas e cotas */}
         <Layer listening={false}>

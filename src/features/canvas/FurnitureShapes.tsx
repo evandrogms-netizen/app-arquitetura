@@ -18,6 +18,7 @@ function renderSymbol(
   fill: string,
   stroke: string,
   detail: string,
+  variant?: string,
 ) {
   const hw = w / 2;
   const hd = d / 2;
@@ -323,6 +324,177 @@ function renderSymbol(
         </>
       );
 
+    case 'bed-bunk':
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={6} fill={fill} stroke={stroke} strokeWidth={2.5} />
+          <Rect x={-hw + 14} y={-hd + 10} width={32} height={d - 20} cornerRadius={6} fill="#FFFFFF" stroke={stroke} strokeWidth={1.6} />
+          <Line points={[-hw + 56, -hd, -hw + 56, hd]} stroke={stroke} strokeWidth={2} />
+          <Line points={[hw - 42, -hd, hw - 42, hd]} stroke={stroke} strokeWidth={2} dash={[6, 4]} />
+          <Line points={[hw - 26, hd - 4, hw - 26, hd + 10]} stroke={stroke} strokeWidth={2.2} />
+          <Line points={[hw - 10, hd - 4, hw - 10, hd + 10]} stroke={stroke} strokeWidth={2.2} />
+        </>
+      );
+
+    case 'pool-round':
+      return (
+        <>
+          <Circle x={0} y={0} radius={Math.min(hw, hd)} fill="#EAE6DF" stroke={stroke} strokeWidth={2.5} />
+          <Circle x={0} y={0} radius={Math.max(10, Math.min(hw, hd) - 14)} fill={fill} stroke={stroke} strokeWidth={1.5} />
+          <Circle x={0} y={0} radius={Math.max(6, Math.min(hw, hd) - 28)} stroke="#FFFFFF" strokeWidth={1.8} opacity={0.55} dash={[10, 8]} />
+        </>
+      );
+
+    case 'instrument':
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={variant === 'grand' ? 18 : 6} fill={fill} stroke={stroke} strokeWidth={2.5} />
+          {variant === 'drums' ? (
+            <>
+              <Circle x={0} y={-10} radius={26} fill="#FFFFFF" stroke={stroke} strokeWidth={2} />
+              <Circle x={-38} y={10} radius={18} fill="#E2DDD2" stroke={stroke} strokeWidth={1.8} />
+              <Circle x={38} y={10} radius={18} fill="#E2DDD2" stroke={stroke} strokeWidth={1.8} />
+            </>
+          ) : (
+            <Rect x={-hw + 8} y={hd - 24} width={w - 16} height={18} rx={2} fill="#FFFFFF" stroke={stroke} strokeWidth={1.6} />
+          )}
+        </>
+      );
+
+    case 'game-table':
+      return variant === 'trampoline' ? (
+        <>
+          <Circle x={0} y={0} radius={Math.min(hw, hd)} fill={fill} stroke={stroke} strokeWidth={3} />
+          <Circle x={0} y={0} radius={Math.max(10, Math.min(hw, hd) - 18)} fill="#2E353B" stroke="#FFFFFF" strokeWidth={1.8} dash={[8, 6]} />
+        </>
+      ) : (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={6} fill={fill} stroke={stroke} strokeWidth={2.8} />
+          <Line points={[0, -hd, 0, hd]} stroke="#FFFFFF" strokeWidth={2} opacity={0.8} />
+          <Circle x={0} y={0} radius={Math.min(18, hd * 0.28)} stroke="#FFFFFF" strokeWidth={1.6} opacity={0.75} />
+        </>
+      );
+
+    case 'gym':
+    case 'sports':
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={5} fill={fill} stroke={stroke} strokeWidth={2.4} opacity={variant === 'net' ? 0.55 : 0.92} />
+          <Line points={[-hw + 8, 0, hw - 8, 0]} stroke={stroke} strokeWidth={2} dash={[8, 6]} opacity={0.65} />
+          <Circle x={0} y={0} radius={Math.min(10, Math.min(hw, hd) * 0.25)} fill={detail} opacity={0.35} />
+        </>
+      );
+
+    case 'fountain':
+      return variant === 'umbrella' || variant === 'fountain' ? (
+        <>
+          <Circle x={0} y={0} radius={Math.min(hw, hd)} fill={fill} stroke={stroke} strokeWidth={2.2} />
+          <Line points={[-hw * 0.85, 0, hw * 0.85, 0]} stroke="#FFFFFF" strokeWidth={1.6} opacity={0.6} />
+          <Line points={[0, -hd * 0.85, 0, hd * 0.85]} stroke="#FFFFFF" strokeWidth={1.6} opacity={0.6} />
+          <Circle x={0} y={0} radius={8} fill="#FFFFFF" stroke={stroke} strokeWidth={1.5} />
+        </>
+      ) : (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={6} fill={fill} stroke={stroke} strokeWidth={2.2} />
+          <Line points={[-hw + 12, 0, hw - 12, 0]} stroke={stroke} strokeWidth={1.8} opacity={0.5} />
+        </>
+      );
+
+    case 'moto':
+    case 'boat':
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={Math.min(28, hd * 0.85)} fill={fill} stroke={stroke} strokeWidth={2.4} />
+          <Rect x={-hw * 0.35} y={-hd * 0.5} width={w * 0.45} height={d * 0.5} cornerRadius={6} fill="#BFE4F2" stroke={stroke} strokeWidth={1.4} opacity={0.85} />
+        </>
+      );
+
+    case 'person':
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={Math.min(hw, hd)} fill={fill} stroke={stroke} strokeWidth={2} />
+          <Circle x={0} y={0} radius={Math.min(14, Math.min(hw, hd) * 0.55)} fill="#F1CBA9" stroke={stroke} strokeWidth={1.8} />
+        </>
+      );
+
+    case 'pet':
+      return variant === 'house' || variant === 'aquarium' ? (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={6} fill={fill} stroke={stroke} strokeWidth={2.2} />
+          <Line points={[-hw, 0, hw, 0]} stroke={stroke} strokeWidth={1.6} opacity={0.5} />
+        </>
+      ) : (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={Math.min(hw, hd)} fill={fill} stroke={stroke} strokeWidth={2} />
+          <Circle x={hw * 0.38} y={0} radius={Math.min(9, hd * 0.42)} fill={fill} stroke={stroke} strokeWidth={1.6} />
+        </>
+      );
+
+    case 'rug':
+      return variant === 'round' ? (
+        <>
+          <Circle x={0} y={0} radius={Math.min(hw, hd)} fill={fill} stroke={stroke} strokeWidth={1.8} opacity={0.88} />
+          <Circle x={0} y={0} radius={Math.max(8, Math.min(hw, hd) - 18)} stroke="#FFFFFF" strokeWidth={2} opacity={0.6} dash={[10, 6]} />
+        </>
+      ) : (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={6} fill={fill} stroke={stroke} strokeWidth={1.8} opacity={0.88} />
+          <Rect x={-hw + 14} y={-hd + 14} width={Math.max(8, w - 28)} height={Math.max(8, d - 28)} cornerRadius={4} stroke="#FFFFFF" strokeWidth={2} opacity={0.65} />
+          {variant === 'soccer' && (
+            <>
+              <Line points={[0, -hd + 14, 0, hd - 14]} stroke="#FFFFFF" strokeWidth={2} opacity={0.8} />
+              <Circle x={0} y={0} radius={Math.min(24, hd * 0.35)} stroke="#FFFFFF" strokeWidth={2} opacity={0.8} />
+            </>
+          )}
+          {(variant === 'striped' || variant === 'track') && (
+            <>
+              <Line points={[-hw + 16, -hd * 0.35, hw - 16, -hd * 0.35]} stroke="#FFFFFF" strokeWidth={2.5} opacity={0.55} dash={variant === 'track' ? [14, 10] : undefined} />
+              <Line points={[-hw + 16, hd * 0.35, hw - 16, hd * 0.35]} stroke="#FFFFFF" strokeWidth={2.5} opacity={0.55} dash={variant === 'track' ? [14, 10] : undefined} />
+            </>
+          )}
+        </>
+      );
+
+    case 'decor':
+    case 'appliance':
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={variant === 'plant' || variant === 'lamp' || variant === 'clock' ? Math.min(hw, hd) : 5} fill={fill} stroke={stroke} strokeWidth={2} />
+          <Circle x={0} y={0} radius={Math.max(4, Math.min(hw, hd) * 0.26)} fill={detail} opacity={0.28} />
+        </>
+      );
+
+    case 'pergola':
+      return variant === 'round' ? (
+        <>
+          <Circle x={0} y={0} radius={Math.min(hw, hd)} fill={fill} opacity={0.28} stroke={stroke} strokeWidth={3} />
+          <Line points={[-hw * 0.9, 0, hw * 0.9, 0]} stroke={stroke} strokeWidth={2} opacity={0.55} />
+          <Line points={[0, -hd * 0.9, 0, hd * 0.9]} stroke={stroke} strokeWidth={2} opacity={0.55} />
+        </>
+      ) : (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={6} fill={fill} opacity={0.28} stroke={stroke} strokeWidth={3} />
+          {Array.from({ length: 6 }).map((_, i) => {
+            const lx = -hw + ((i + 1) * w) / 7;
+            return <Line key={i} points={[lx, -hd, lx, hd]} stroke={stroke} strokeWidth={2.2} opacity={0.55} />;
+          })}
+        </>
+      );
+
+    case 'roof-detail':
+      return variant === 'tank' || variant === 'dish' ? (
+        <>
+          <Circle x={0} y={0} radius={Math.min(hw, hd)} fill={fill} stroke={stroke} strokeWidth={2.4} />
+          <Circle x={0} y={0} radius={Math.max(8, Math.min(hw, hd) * 0.52)} stroke="#FFFFFF" strokeWidth={1.8} opacity={0.55} />
+        </>
+      ) : (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={5} fill={fill} stroke={stroke} strokeWidth={2.4} />
+          <Line points={[-hw, 0, hw, 0]} stroke="#FFFFFF" strokeWidth={1.6} opacity={0.55} />
+          <Line points={[0, -hd, 0, hd]} stroke="#FFFFFF" strokeWidth={1.6} opacity={0.55} />
+        </>
+      );
+
     default:
       return (
         <Rect
@@ -400,7 +572,7 @@ export function FurnitureShape({
           listening={false}
         />
       )}
-      {renderSymbol(shape, item.widthCm, item.depthCm, fill, stroke, detail)}
+      {renderSymbol(shape, item.widthCm, item.depthCm, fill, stroke, detail, catalog?.variant)}
     </Group>
   );
 }

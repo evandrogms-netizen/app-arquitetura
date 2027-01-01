@@ -5,17 +5,19 @@ import {
 } from '../db/localDb';
 import type { FloorplanProject } from '../types/floorplan';
 import {
-  webDriveAuthProvider,
-  type DriveAuthProvider,
-} from '../services/driveAuth';
-import {
-  downloadRemoteProject,
-  ensureTracoLabFolder,
-  listRemoteProjects,
+  blobToBase64,
+  clearLocalDriveBridgeConfig,
+  enqueuePendingProject,
+  getDriveBridgeConfig,
+  listBridgeProjects,
   mergeProjectsByTimestamp,
-  uploadPrintSheetToDrive,
-  uploadProjectJson,
-} from '../services/googleDriveApi';
+  pingDriveBridge,
+  readPendingProjectQueue,
+  removePendingProject,
+  saveBridgeProject,
+  saveBridgeSheet,
+  saveLocalDriveBridgeConfig,
+} from '../services/driveBridge';
 import { useAppStore } from './useAppStore';
 
 export type DriveSyncStatus =
@@ -45,21 +47,27 @@ function writeLastSync(iso: string) {
   }
 }
 
-let activeProvider: DriveAuthProvider = webDriveAuthProvider;
+function isOnline(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
 let debounceTimer: number | null = null;
+let latestPendingProject: FloorplanProject | null = null;
+let listenersInitialized = false;
 
 interface DriveSyncState {
   status: DriveSyncStatus;
-  accessToken: string | null;
-  tokenExpiresAt: number;
-  folderId: string | null;
+  configSource: 'env' | 'local' | null;
   lastSyncedAt: string | null;
+  pendingCount: number;
   message: string;
 
   isConnected: () => boolean;
-  connect: () => Promise<boolean>;
-  disconnect: () => Promise<void>;
+  initListenersAndSync: () => void;
+  saveConfig: (url: string, key: string) => Promise<{ ok: boolean; message: string }>;
+  disconnect: () => void;
   syncNow: () => Promise<boolean>;
+  flushPendingQueue: () => Promise<void>;
   scheduleAutoSync: (project: FloorplanProject) => void;
   uploadSheet: (
     blob: Blob,
@@ -68,136 +76,200 @@ interface DriveSyncState {
   ) => Promise<{ ok: boolean; message: string }>;
 }
 
-const initialStatus: DriveSyncStatus = activeProvider.isConfigured()
-  ? 'desconectado'
-  : 'nao_configurado';
+const bootConfig = getDriveBridgeConfig();
 
 export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
-  status: initialStatus,
-  accessToken: null,
-  tokenExpiresAt: 0,
-  folderId: null,
+  status: bootConfig ? 'sincronizado' : 'nao_configurado',
+  configSource: bootConfig?.source ?? null,
   lastSyncedAt: readLastSync(),
+  pendingCount: readPendingProjectQueue().length,
   message: '',
 
-  isConnected: () => {
-    const { accessToken, tokenExpiresAt } = get();
-    return Boolean(accessToken && Date.now() < tokenExpiresAt);
-  },
+  isConnected: () => Boolean(getDriveBridgeConfig()),
 
-  connect: async () => {
-    if (!activeProvider.isConfigured()) {
-      set({
-        status: 'nao_configurado',
-        message: 'Tudo salvo no celular por enquanto.',
-      });
-      return false;
-    }
-
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  initListenersAndSync: () => {
+    const config = getDriveBridgeConfig();
+    if (config && isOnline()) {
+      void get().syncNow();
+    } else if (config && !isOnline()) {
       set({
         status: 'offline',
-        message: 'Sem internet agora. Seus desenhos seguem salvos no celular.',
+        configSource: config.source,
+        pendingCount: readPendingProjectQueue().length,
       });
-      return false;
+    } else {
+      set({ status: 'nao_configurado', configSource: null });
     }
 
-    set({ status: 'conectando', message: '' });
-    const auth = await activeProvider.requestAccessToken(true);
+    if (listenersInitialized || typeof window === 'undefined') return;
+    listenersInitialized = true;
 
-    if (!auth.ok) {
-      if (auth.reason === 'not_configured') {
-        set({ status: 'nao_configurado', message: '' });
-      } else if (auth.reason === 'native_unsupported') {
-        set({
-          status: 'desconectado',
-          message:
-            auth.message ??
-            'No aplicativo do celular, suas plantas ficam salvas aqui no aparelho e você pode compartilhar a Prancha pelo WhatsApp.',
-        });
-      } else if (auth.reason === 'offline') {
-        set({
-          status: 'offline',
-          message: 'Sem internet agora. Seus desenhos seguem salvos no celular.',
-        });
-      } else if (auth.reason === 'cancelled') {
-        set({ status: 'desconectado', message: '' });
-      } else {
-        set({
-          status: 'erro',
-          message: 'Não foi possível conectar agora. Tente novamente mais tarde.',
-        });
+    const flushSoon = () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = null;
       }
-      return false;
-    }
+      if (latestPendingProject) {
+        const proj = latestPendingProject;
+        latestPendingProject = null;
+        enqueuePendingProject(proj);
+        set({ pendingCount: readPendingProjectQueue().length });
+      }
+      if (getDriveBridgeConfig() && isOnline()) {
+        void get().flushPendingQueue();
+      }
+    };
 
-    set({
-      accessToken: auth.accessToken,
-      tokenExpiresAt: auth.expiresAt,
-      status: 'sincronizando',
+    window.addEventListener('online', () => {
+      if (!getDriveBridgeConfig()) return;
+      void get().flushPendingQueue().then(() => get().syncNow());
     });
 
-    return get().syncNow();
+    window.addEventListener('offline', () => {
+      if (!getDriveBridgeConfig()) return;
+      set({
+        status: 'offline',
+        message: 'Salvo no celular (envia quando tiver internet).',
+      });
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushSoon();
+      }
+    });
+
+    window.addEventListener('pagehide', flushSoon);
   },
 
-  disconnect: async () => {
-    const token = get().accessToken;
+  saveConfig: async (rawUrl, rawKey) => {
+    const url = rawUrl.trim();
+    const key = rawKey.trim();
+    if (!url || !key) {
+      return { ok: false, message: 'Preencha o link e o código da família.' };
+    }
+    if (!url.startsWith('https://')) {
+      return { ok: false, message: 'O link precisa começar com https://' };
+    }
+    if (!isOnline()) {
+      return { ok: false, message: 'Conecte à internet para testar a pasta.' };
+    }
+
+    set({ status: 'conectando', message: 'Testando conexão com o Drive...' });
+    try {
+      const check = await pingDriveBridge({ url, key });
+      if (!check.ok) {
+        set({
+          status: getDriveBridgeConfig() ? 'erro' : 'nao_configurado',
+          message: 'Código da família incorreto. Confira e tente de novo.',
+        });
+        return {
+          ok: false,
+          message: 'Código da família incorreto. Confira e tente de novo.',
+        };
+      }
+
+      saveLocalDriveBridgeConfig(url, key);
+      set({
+        configSource: 'local',
+        status: 'sincronizando',
+        message: 'Pasta encontrada! Guardando suas plantas...',
+      });
+      await get().syncNow();
+      return { ok: true, message: 'Tudo pronto! Suas plantas já vão para o Drive.' };
+    } catch {
+      set({
+        status: getDriveBridgeConfig() ? 'erro' : 'nao_configurado',
+        message: 'Não foi possível alcançar essa pasta agora. Confira o link.',
+      });
+      return {
+        ok: false,
+        message: 'Não foi possível alcançar essa pasta agora. Confira o link.',
+      };
+    }
+  },
+
+  disconnect: () => {
     if (debounceTimer !== null) {
       window.clearTimeout(debounceTimer);
       debounceTimer = null;
     }
-    if (token) {
-      await activeProvider.revokeToken(token);
-    }
+    latestPendingProject = null;
+    clearLocalDriveBridgeConfig();
+    const envStillActive = getDriveBridgeConfig();
     set({
-      accessToken: null,
-      tokenExpiresAt: 0,
-      folderId: null,
-      status: activeProvider.isConfigured() ? 'desconectado' : 'nao_configurado',
-      message: 'Desconectado. Suas plantas continuam salvas neste celular.',
+      configSource: envStillActive?.source ?? null,
+      status: envStillActive ? 'sincronizado' : 'nao_configurado',
+      message: envStillActive
+        ? 'Voltamos a usar a configuração automática do app.'
+        : 'Backup pausado. Suas plantas continuam salvas neste celular.',
+    });
+  },
+
+  flushPendingQueue: async () => {
+    const config = getDriveBridgeConfig();
+    if (!config) return;
+    const queue = readPendingProjectQueue();
+    if (queue.length === 0) return;
+    if (!isOnline()) {
+      set({ status: 'offline', pendingCount: queue.length });
+      return;
+    }
+
+    set({ status: 'sincronizando' });
+    for (const proj of queue) {
+      try {
+        const saved = await saveBridgeProject(config, proj);
+        removePendingProject(proj.id);
+        await salvarProjetoLocal({
+          ...proj,
+          driveFileId: saved.driveFileId,
+          lastSyncedAt: saved.syncedAt,
+        });
+        writeLastSync(saved.syncedAt);
+        set({ lastSyncedAt: saved.syncedAt });
+      } catch {
+        // Mantém na fila para enviar quando a conexão estabilizar
+        set({
+          status: isOnline() ? 'erro' : 'offline',
+          pendingCount: readPendingProjectQueue().length,
+        });
+        return;
+      }
+    }
+
+    set({
+      status: 'sincronizado',
+      pendingCount: 0,
+      message: 'Tudo guardado no Google Drive.',
     });
   },
 
   syncNow: async () => {
-    if (!activeProvider.isConfigured()) {
-      set({ status: 'nao_configurado' });
+    const config = getDriveBridgeConfig();
+    if (!config) {
+      set({ status: 'nao_configurado', configSource: null });
       return false;
     }
 
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (!isOnline()) {
       set({
         status: 'offline',
-        message: 'Sem internet agora. Assim que voltar, guardamos na nuvem.',
+        configSource: config.source,
+        pendingCount: readPendingProjectQueue().length,
+        message: 'Salvo no celular (envia quando tiver internet).',
       });
       return false;
     }
 
-    let token = get().accessToken;
-    if (!token || Date.now() >= get().tokenExpiresAt) {
-      set({ status: 'desconectado', message: 'Conecte o Google Drive para sincronizar.' });
-      return false;
-    }
-
-    set({ status: 'sincronizando', message: '' });
+    set({ status: 'sincronizando', configSource: config.source, message: '' });
 
     try {
-      const folderId = get().folderId ?? (await ensureTracoLabFolder(token));
-      set({ folderId });
-
-      const [localProjects, remoteFiles] = await Promise.all([
+      await get().flushPendingQueue();
+      const [localProjects, remoteProjects] = await Promise.all([
         listarProjetosLocais(),
-        listRemoteProjects(token, folderId),
+        listBridgeProjects(config),
       ]);
-
-      const remoteProjects: FloorplanProject[] = [];
-      for (const file of remoteFiles) {
-        try {
-          const downloaded = await downloadRemoteProject(token, file.id);
-          remoteProjects.push(downloaded);
-        } catch {
-          // Ignora arquivo remoto inválido sem bloquear o resto.
-        }
-      }
 
       const { toSaveLocal, toUpload } = mergeProjectsByTimestamp(
         localProjects,
@@ -209,7 +281,8 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
       }
 
       for (const proj of toUpload) {
-        const res = await uploadProjectJson(token, folderId, proj);
+        const res = await saveBridgeProject(config, proj);
+        removePendingProject(proj.id);
         await salvarProjetoLocal({
           ...proj,
           driveFileId: res.driveFileId,
@@ -222,6 +295,7 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
       set({
         status: 'sincronizado',
         lastSyncedAt: syncedIso,
+        pendingCount: readPendingProjectQueue().length,
         message: 'Tudo guardado no Google Drive.',
       });
 
@@ -229,19 +303,25 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
       return true;
     } catch {
       set({
-        status:
-          typeof navigator !== 'undefined' && !navigator.onLine
-            ? 'offline'
-            : 'erro',
-        message: 'Não conseguimos sincronizar agora, mas tudo segue salvo no celular.',
+        status: isOnline() ? 'erro' : 'offline',
+        pendingCount: readPendingProjectQueue().length,
+        message: isOnline()
+          ? 'Não deu para enviar agora, mas tudo segue salvo no celular.'
+          : 'Salvo no celular (envia quando tiver internet).',
       });
       return false;
     }
   },
 
   scheduleAutoSync: (project) => {
-    if (!get().isConnected()) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const config = getDriveBridgeConfig();
+    if (!config) return;
+
+    latestPendingProject = project;
+    enqueuePendingProject(project);
+    set({ pendingCount: readPendingProjectQueue().length, configSource: config.source });
+
+    if (!isOnline()) {
       set({ status: 'offline' });
       return;
     }
@@ -250,67 +330,35 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
       window.clearTimeout(debounceTimer);
     }
 
-    // Debounce de 3 segundos para não travar o desenho no Galaxy S20
+    // Debounce de 3 segundos para não pesar no Galaxy S20 durante o desenho
     debounceTimer = window.setTimeout(async () => {
       debounceTimer = null;
-      const state = get();
-      if (!state.isConnected() || !state.accessToken) return;
-
-      set({ status: 'sincronizando' });
-      try {
-        const folderId =
-          state.folderId ?? (await ensureTracoLabFolder(state.accessToken));
-        const res = await uploadProjectJson(state.accessToken, folderId, project);
-        await salvarProjetoLocal({
-          ...project,
-          driveFileId: res.driveFileId,
-          lastSyncedAt: res.syncedAt,
-        });
-        writeLastSync(res.syncedAt);
-        set({
-          folderId,
-          status: 'sincronizado',
-          lastSyncedAt: res.syncedAt,
-          message: 'Tudo guardado no Google Drive.',
-        });
-      } catch {
-        set({
-          status:
-            typeof navigator !== 'undefined' && !navigator.onLine
-              ? 'offline'
-              : 'erro',
-        });
-      }
+      latestPendingProject = null;
+      await get().flushPendingQueue();
     }, 3000);
   },
 
   uploadSheet: async (blob, fileName, mimeType) => {
-    if (!activeProvider.isConfigured()) {
+    const config = getDriveBridgeConfig();
+    if (!config) {
       return {
         ok: false,
-        message: 'O backup no Google Drive será ativado em breve. Você já pode baixar a imagem ou o PDF no celular.',
+        message:
+          'Ative o Google Drive na aba Projetos para guardar suas pranchas na nuvem. Você já pode baixar ou compartilhar direto aqui.',
       };
     }
 
-    if (!get().isConnected() || !get().accessToken) {
+    if (!isOnline()) {
       return {
         ok: false,
-        message: 'Conecte o Google Drive na aba Projetos para enviar a prancha para a nuvem.',
-      };
-    }
-
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      return {
-        ok: false,
-        message: 'Sem internet agora. Baixe a prancha no celular ou tente quando voltar.',
+        message:
+          'Sem internet agora. Você pode baixar a prancha no celular ou enviar quando o Wi-Fi voltar.',
       };
     }
 
     try {
-      const token = get().accessToken!;
-      const folderId = get().folderId ?? (await ensureTracoLabFolder(token));
-      set({ folderId });
-      await uploadPrintSheetToDrive(token, folderId, blob, fileName, mimeType);
+      const base64Data = await blobToBase64(blob);
+      await saveBridgeSheet(config, fileName, mimeType, base64Data);
       return {
         ok: true,
         message: 'Prancha salva na pasta "TraçoLab - Plantas" do seu Google Drive!',
@@ -318,7 +366,7 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
     } catch {
       return {
         ok: false,
-        message: 'Não foi possível enviar agora. Você pode baixar a imagem ou o PDF no celular.',
+        message: 'Não foi possível enviar agora. Você pode baixar ou compartilhar pelo celular.',
       };
     }
   },

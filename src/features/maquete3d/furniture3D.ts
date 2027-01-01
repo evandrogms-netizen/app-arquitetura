@@ -341,6 +341,109 @@ export function buildFurnitureMesh(item: FurnitureItem): THREE.Group {
       break;
     }
 
+    case 'bed-bunk': {
+      group.add(box(w, 0.16, d, woodMat, 0, 0.18, 0));
+      group.add(box(w - 0.08, 0.18, d - 0.08, whiteMat, 0, 0.34, 0));
+      if (cat?.variant !== 'crib' && cat?.variant !== 'hammock') {
+        group.add(box(w, 0.14, d, mainMat, 0, h - 0.36, 0));
+        group.add(box(w - 0.08, 0.16, d - 0.08, whiteMat, 0, h - 0.22, 0));
+      }
+      for (const [px, pz] of [[-w / 2 + 0.05, -d / 2 + 0.05], [w / 2 - 0.05, -d / 2 + 0.05], [-w / 2 + 0.05, d / 2 - 0.05], [w / 2 - 0.05, d / 2 - 0.05]]) {
+        group.add(box(0.06, h, 0.06, woodMat, px, h / 2, pz));
+      }
+      break;
+    }
+
+    case 'pool-round': {
+      const r = Math.min(w, d) / 2;
+      group.add(cyl(r, r, Math.max(0.18, h), 20, mat('#EAE6DF', 0.8), 0, Math.max(0.09, h / 2), 0));
+      group.add(cyl(Math.max(0.2, r - 0.14), Math.max(0.2, r - 0.14), Math.max(0.2, h + 0.01), 20, mat(colorHex, 0.18, 0.1), 0, Math.max(0.1, h / 2) + 0.01, 0));
+      break;
+    }
+
+    case 'person': {
+      // Bonequinho low-poly em escala humana real
+      group.add(cyl(w * 0.28, w * 0.32, h * 0.45, 8, darkMat, 0, h * 0.225, 0));
+      group.add(cyl(w * 0.36, w * 0.3, h * 0.36, 10, mainMat, 0, h * 0.62, 0));
+      const head = new THREE.Mesh(new THREE.SphereGeometry(Math.min(0.16, h * 0.11), 10, 8), mat('#F1CBA9', 0.72));
+      head.position.set(0, h * 0.89, 0);
+      head.castShadow = true;
+      group.add(head);
+      break;
+    }
+
+    case 'pet': {
+      if (cat?.variant === 'house') {
+        group.add(box(w, h * 0.6, d, woodMat, 0, h * 0.3, 0));
+        group.add(box(w + 0.1, h * 0.2, d + 0.1, mainMat, 0, h * 0.72, 0));
+      } else if (cat?.variant === 'aquarium') {
+        group.add(box(w, h * 0.45, d, woodMat, 0, h * 0.225, 0));
+        group.add(box(w - 0.04, h * 0.5, d - 0.04, glassMat, 0, h * 0.7, 0));
+      } else {
+        group.add(box(w * 0.75, h * 0.48, d * 0.8, mainMat, 0, h * 0.42, 0));
+        group.add(box(w * 0.28, h * 0.36, d * 0.55, mainMat, w * 0.38, h * 0.68, 0));
+      }
+      break;
+    }
+
+    case 'moto':
+    case 'boat': {
+      group.add(box(w, h * 0.45, d, mainMat, 0, h * 0.32, 0));
+      group.add(box(w * 0.35, h * 0.42, d * 0.65, glassMat, 0, h * 0.72, 0));
+      break;
+    }
+
+    case 'rug': {
+      if (cat?.variant === 'round') {
+        const r = Math.min(w, d) / 2;
+        group.add(cyl(r, r, 0.025, 24, mainMat, 0, 0.013, 0));
+      } else {
+        group.add(box(w, 0.025, d, mainMat, 0, 0.013, 0));
+      }
+      break;
+    }
+
+    case 'pergola': {
+      // 4 pilares + cobertura de ripas/vidro
+      const px = w / 2 - 0.08;
+      const pz = d / 2 - 0.08;
+      for (const [x, z] of [[-px, -pz], [px, -pz], [-px, pz], [px, pz]]) {
+        group.add(box(0.12, h, 0.12, woodMat, x, h / 2, z));
+      }
+      if (cat?.variant === 'glass' || cat?.variant === 'carport' || cat?.variant === 'awning') {
+        group.add(box(w, 0.08, d, cat?.variant === 'glass' ? glassMat : mainMat, 0, h - 0.04, 0));
+      } else {
+        for (let i = 0; i < 7; i++) {
+          const sx = -w / 2 + ((i + 0.5) * w) / 7;
+          group.add(box(0.08, 0.1, d, mainMat, sx, h - 0.05, 0));
+        }
+      }
+      break;
+    }
+
+    case 'roof-detail': {
+      if (cat?.variant === 'tank' || cat?.variant === 'dish') {
+        const r = Math.min(w, d) / 2;
+        group.add(cyl(r, r * 0.92, h, 18, mainMat, 0, h / 2, 0));
+      } else if (cat?.variant === 'skylight') {
+        group.add(box(w, h, d, glassMat, 0, h / 2, 0));
+      } else {
+        group.add(box(w, h, d, mainMat, 0, h / 2, 0));
+      }
+      break;
+    }
+
+    case 'fountain': {
+      const r = Math.min(w, d) / 2;
+      if (cat?.variant === 'umbrella') {
+        group.add(cyl(0.04, 0.05, h, 8, darkMat, 0, h / 2, 0));
+        group.add(cyl(0.05, r, 0.42, 12, mainMat, 0, h - 0.18, 0));
+      } else {
+        group.add(cyl(r, r * 0.92, h * 0.45, 16, mainMat, 0, h * 0.22, 0));
+      }
+      break;
+    }
+
     default: {
       group.add(box(w, h, d, mainMat, 0, h / 2, 0));
       break;

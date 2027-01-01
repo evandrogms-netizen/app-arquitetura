@@ -191,3 +191,49 @@ export function sliceWallIntoSolidBoxes(
 
   return boxes;
 }
+
+export interface RoofFootprint {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  widthCm: number;
+  depthCm: number;
+  centerCm: Point;
+  overhangCm: number;
+}
+
+/**
+ * Calcula o retângulo de cobertura da casa (paredes + beiral opcional de 40 cm).
+ */
+export function computeRoofFootprint(
+  walls: Wall[],
+  _rooms: { polygon: Point[] }[] = [],
+  overhangCm = 40,
+): RoofFootprint | null {
+  if (walls.length === 0) return null;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const w of walls) {
+    minX = Math.min(minX, w.start.x, w.end.x);
+    maxX = Math.max(maxX, w.start.x, w.end.x);
+    minY = Math.min(minY, w.start.y, w.end.y);
+    maxY = Math.max(maxY, w.start.y, w.end.y);
+  }
+  minX -= overhangCm;
+  maxX += overhangCm;
+  minY -= overhangCm;
+  maxY += overhangCm;
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    widthCm: Math.max(100, maxX - minX),
+    depthCm: Math.max(100, maxY - minY),
+    centerCm: { x: (minX + maxX) / 2, y: (minY + maxY) / 2 },
+    overhangCm,
+  };
+}

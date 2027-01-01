@@ -1,5 +1,6 @@
 import type {
   FloorMaterial,
+  Opening,
   Point,
   Room,
   RoomKind,
@@ -475,26 +476,56 @@ function splitWallsAtIntersections(walls: Wall[]): Array<{ start: Point; end: Po
 const DEFAULT_KINDS: RoomKind[] = ['sala', 'quarto', 'cozinha', 'varanda', 'escritorio'];
 const DEFAULT_FLOORS: Record<RoomKind, FloorMaterial> = {
   sala: 'madeira-clara',
+  'sala-jantar': 'madeira-clara',
   quarto: 'madeira-clara',
+  suite: 'madeira-clara',
+  'quarto-gamer': 'piso-gamer',
+  closet: 'madeira-escura',
   cozinha: 'ceramica',
+  copa: 'porcelanato',
   banheiro: 'ceramica',
-  varanda: 'deck-madeira',
+  lavabo: 'marmore',
+  lavanderia: 'ceramica',
+  despensa: 'cimento-queimado',
   escritorio: 'cimento-queimado',
-  garagem: 'cimento-queimado',
+  estudio: 'taco-madeira',
+  cinema: 'carpete',
+  academia: 'piso-quadra',
+  varanda: 'deck-madeira',
+  'area-gourmet': 'pedra-externa',
+  garagem: 'asfalto',
   jardim: 'grama',
   piscina: 'agua-piscina',
+  quadra: 'piso-quadra',
+  corredor: 'porcelanato',
+  hall: 'marmore',
 };
 
 const DEFAULT_NAMES: Record<RoomKind, string> = {
   sala: 'Sala',
+  'sala-jantar': 'Sala de jantar',
   quarto: 'Quarto',
+  suite: 'Suíte',
+  'quarto-gamer': 'Quarto gamer',
+  closet: 'Closet',
   cozinha: 'Cozinha',
+  copa: 'Copa',
   banheiro: 'Banheiro',
-  varanda: 'Varanda',
+  lavabo: 'Lavabo',
+  lavanderia: 'Lavanderia',
+  despensa: 'Despensa',
   escritorio: 'Escritório',
+  estudio: 'Estúdio',
+  cinema: 'Cinema',
+  academia: 'Academia',
+  varanda: 'Varanda',
+  'area-gourmet': 'Área gourmet',
   garagem: 'Garagem',
   jardim: 'Jardim',
   piscina: 'Piscina',
+  quadra: 'Quadra',
+  corredor: 'Corredor',
+  hall: 'Hall',
 };
 
 /**
@@ -744,4 +775,47 @@ export function getFloorplanBounds(walls: Wall[]): {
     widthCm: Math.max(100, maxX - minX),
     heightCm: Math.max(100, maxY - minY),
   };
+}
+
+/**
+ * Divide uma parede em segmentos sólidos descontando os vãos de portas, janelas e portões.
+ */
+export function getWallSegmentsWithOpenings(
+  wall: Wall,
+  openings: Opening[],
+): Array<{ start: Point; end: Point }> {
+  const len = wallLength(wall);
+  if (len < 1) return [];
+  const wallOps = openings
+    .filter((o) => o.wallId === wall.id)
+    .map((o) => ({
+      a: Math.max(0, o.offsetCm - o.widthCm / 2),
+      b: Math.min(len, o.offsetCm + o.widthCm / 2),
+    }))
+    .sort((x, y) => x.a - y.a);
+
+  if (wallOps.length === 0) return [{ start: wall.start, end: wall.end }];
+
+  const ux = (wall.end.x - wall.start.x) / len;
+  const uy = (wall.end.y - wall.start.y) / len;
+  const at = (d: number): Point => ({
+    x: wall.start.x + ux * d,
+    y: wall.start.y + uy * d,
+  });
+
+  const segments: Array<{ start: Point; end: Point }> = [];
+  let cursor = 0;
+
+  for (const op of wallOps) {
+    if (op.a > cursor + 1) {
+      segments.push({ start: at(cursor), end: at(op.a) });
+    }
+    cursor = Math.max(cursor, op.b);
+  }
+
+  if (cursor < len - 1) {
+    segments.push({ start: at(cursor), end: at(len) });
+  }
+
+  return segments;
 }

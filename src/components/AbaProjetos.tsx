@@ -1,17 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { ArrowRight, Award, Download, FolderOpen, LayoutGrid, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, Award, Download, FolderOpen, LayoutGrid, Plus, Trash2, Upload } from 'lucide-react';
 import { FLOORPLAN_TEMPLATES } from '../data/templates';
 import { TemplatePreviewSvg } from './TemplatePreviewSvg';
 import { DriveBackupCard } from './DriveBackupCard';
 import { formatAreaM2 } from '../features/canvas/geometry';
+import { normalizeProject, salvarProjetoLocal } from '../db/localDb';
 import { useAppStore } from '../store/useAppStore';
 import { useFloorplanStore } from '../store/useFloorplanStore';
+import { formatDecimalBr as formatarMetros } from '../utils/text';
 import { getArchitectRank, useMissionStore } from '../store/useMissionStore';
-
-function formatarMetros(valor: number): string {
-  return valor.toFixed(1).replace('.', ',');
-}
+import type { FloorplanProject } from '../types/floorplan';
 
 export function AbaProjetos() {
   const tema = useAppStore((s) => s.tema);
@@ -24,9 +23,12 @@ export function AbaProjetos() {
   const openProject = useFloorplanStore((s) => s.openProject);
   const openTemplateCopy = useFloorplanStore((s) => s.openTemplateCopy);
   const createNewProject = useFloorplanStore((s) => s.createNewProject);
+  const saveNow = useFloorplanStore((s) => s.saveNow);
 
   const completedMissionIds = useMissionStore((s) => s.completedMissionIds);
   const rank = getArchitectRank(completedMissionIds.length);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [transferMsg, setTransferMsg] = useState('');
 
   useEffect(() => {
     void carregarProjetos();
@@ -35,6 +37,43 @@ export function AbaProjetos() {
   const abrirNovo = () => {
     createNewProject('Nova prancheta');
     setAbaAtiva('criar');
+  };
+
+  const handleExportActive = async () => {
+    const saved = await saveNow();
+    if (!saved) return;
+    const slug = saved.nome.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'planta';
+    const blob = new Blob([JSON.stringify(saved, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug}.tracolab.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setTransferMsg('Arquivo pronto! É só mandar para um amigo no WhatsApp.');
+    window.setTimeout(() => setTransferMsg(''), 3200);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as FloorplanProject;
+      const imported = normalizeProject({
+        ...parsed,
+        id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        atualizadoEm: new Date().toISOString(),
+        driveFileId: undefined,
+      });
+      await salvarProjetoLocal(imported);
+      await carregarProjetos();
+      openProject(imported);
+      setTransferMsg(`Planta "${imported.nome}" importada!`);
+      window.setTimeout(() => setTransferMsg(''), 3200);
+    } catch {
+      setTransferMsg('Não foi possível abrir esse arquivo. Confira se é um .tracolab.json.');
+    }
   };
 
   return (
@@ -68,6 +107,44 @@ export function AbaProjetos() {
 
       {/* Backup opcional no Google Drive */}
       <DriveBackupCard />
+
+      {/* Trocar plantas editáveis com amigos */}
+      <div className="card-papel flex flex-col gap-2 rounded-2xl p-3">
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            id="botao-exportar-arquivo"
+            onClick={() => void handleExportActive()}
+            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold active:scale-95"
+            style={{ backgroundColor: 'var(--bg-app)', borderColor: 'var(--borda)', color: 'var(--primaria)' }}
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Exportar arquivo</span>
+          </button>
+          <button
+            type="button"
+            id="botao-importar-arquivo"
+            onClick={() => importInputRef.current?.click()}
+            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold active:scale-95"
+            style={{ backgroundColor: 'var(--bg-app)', borderColor: 'var(--borda)', color: 'var(--musgo)' }}
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Importar arquivo</span>
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={(e) => void handleImportFile(e)}
+            className="hidden"
+          />
+        </div>
+        {transferMsg && (
+          <p className="text-center text-[11px] font-semibold" style={{ color: 'var(--primaria)' }}>
+            {transferMsg}
+          </p>
+        )}
+      </div>
 
       {/* Projetos salvos localmente */}
       <section aria-labelledby="titulo-salvos">

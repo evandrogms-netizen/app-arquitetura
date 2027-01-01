@@ -35,7 +35,7 @@ jobs:
       - name: Definir versão
         id: meta
         run: |
-          APP_VERSION="1.1.${{ github.run_number }}"
+          APP_VERSION="1.2.${{ github.run_number }}"
           echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
 
@@ -48,7 +48,8 @@ jobs:
       - name: Gerar build web
         env:
           VITE_APP_VERSION: ${{ env.APP_VERSION }}
-          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_DRIVE_BRIDGE_URL: ${{ secrets.VITE_DRIVE_BRIDGE_URL }}
+          VITE_DRIVE_BRIDGE_KEY: ${{ secrets.VITE_DRIVE_BRIDGE_KEY }}
         run: npm run build
 
       - name: Gerar pacote dist.zip e version.json
@@ -111,7 +112,8 @@ jobs:
       - name: Gerar build web para o APK
         env:
           VITE_APP_VERSION: ${{ needs.web_and_ota.outputs.app_version }}
-          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_DRIVE_BRIDGE_URL: ${{ secrets.VITE_DRIVE_BRIDGE_URL }}
+          VITE_DRIVE_BRIDGE_KEY: ${{ secrets.VITE_DRIVE_BRIDGE_KEY }}
         run: npm run build
 
       - name: Sincronizar projeto Android (Capacitor)

@@ -1,16 +1,17 @@
 import { create } from 'zustand';
 import {
-  DEFAULT_DOOR_WIDTH_CM,
-  DEFAULT_SLIDING_DOOR_WIDTH_CM,
+  DEFAULT_ROOF_CONFIG,
   DEFAULT_WALL_HEIGHT_CM,
   DEFAULT_WALL_THICKNESS_CM,
-  DEFAULT_WINDOW_WIDTH_CM,
+  getOpeningSpec,
+  OPENING_CATALOG,
   type FloorMaterial,
   type FloorplanProject,
   type FurnitureItem,
   type Opening,
   type OpeningType,
   type Point,
+  type RoofConfig,
   type Room,
   type RoomKind,
   type ToolId,
@@ -97,6 +98,7 @@ interface FloorplanState {
   origem: FloorplanProject['origem'];
   heightCm: number;
   northAngleDeg: number;
+  roof: RoofConfig;
   walls: Wall[];
   openings: Opening[];
   rooms: Room[];
@@ -121,6 +123,7 @@ interface FloorplanState {
   setActiveTool: (tool: ToolId) => void;
   setWallDrawMode: (mode: WallDrawMode) => void;
   setOpeningPlacementType: (type: OpeningType) => void;
+  setRoof: (updates: Partial<RoofConfig>) => void;
   toggleDimensions: () => void;
   setNome: (nome: string) => void;
   rotateNorth45: () => void;
@@ -191,6 +194,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
     origem: 'livre',
     heightCm: DEFAULT_WALL_HEIGHT_CM,
     northAngleDeg: 0,
+    roof: { ...DEFAULT_ROOF_CONFIG },
     walls: [],
     openings: [],
     rooms: [],
@@ -222,6 +226,10 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       }),
     setWallDrawMode: (wallDrawMode) => set({ wallDrawMode }),
     setOpeningPlacementType: (openingPlacementType) => set({ openingPlacementType }),
+    setRoof: (updates) => {
+      set((s) => ({ roof: { ...s.roof, ...updates } }));
+      scheduleAutosave(get);
+    },
     toggleDimensions: () => set((s) => ({ showDimensions: !s.showDimensions })),
     setNome: (nome) => {
       set({ nome });
@@ -383,13 +391,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       const len = wallLength(wall);
       if (len < 60) return null;
 
-      const defaultWidth =
-        type === 'janela'
-          ? DEFAULT_WINDOW_WIDTH_CM
-          : type === 'porta-correr'
-            ? DEFAULT_SLIDING_DOOR_WIDTH_CM
-            : DEFAULT_DOOR_WIDTH_CM;
-      const widthCm = Math.min(defaultWidth, Math.max(50, Math.floor((len - 20) / 10) * 10));
+      const spec = getOpeningSpec(type);
+      const widthCm = Math.min(spec.defaultWidthCm, Math.max(50, Math.floor((len - 20) / 10) * 10));
       const margin = widthCm / 2 + 10;
       const clampedOffset = Math.max(
         margin,
@@ -403,7 +406,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         type,
         offsetCm: clampedOffset,
         widthCm,
-        heightCm: type === 'janela' ? 120 : 210,
+        heightCm: spec.defaultHeightCm,
         swingSide: 1,
         hingeSide: 1,
       };
@@ -478,8 +481,9 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       const s = get();
       const opening = s.openings.find((o) => o.id === openingId);
       if (!opening) return;
-      const order: OpeningType[] = ['porta', 'porta-correr', 'janela'];
+      const order = OPENING_CATALOG.map((o) => o.id);
       const nextType = order[(order.indexOf(opening.type) + 1) % order.length];
+      const spec = getOpeningSpec(nextType);
       const history = pushHistory();
       set({
         ...history,
@@ -488,7 +492,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
             ? {
                 ...o,
                 type: nextType,
-                heightCm: nextType === 'janela' ? 120 : 210,
+                heightCm: spec.defaultHeightCm,
               }
             : o,
         ),
@@ -702,6 +706,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
               criadoEm: project.criadoEm,
               origem: project.origem,
               heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
+              northAngleDeg: project.northAngleDeg ?? 0,
+              roof: project.roof ?? { ...DEFAULT_ROOF_CONFIG },
               walls: project.walls,
               openings: project.openings,
               rooms: project.rooms,
@@ -733,6 +739,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         origem: s.origem,
         heightCm: s.heightCm,
         northAngleDeg: s.northAngleDeg,
+        roof: s.roof,
         walls: s.walls,
         openings: s.openings,
         rooms: s.rooms,
@@ -762,6 +769,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         criadoEm: now,
         origem: 'livre',
         heightCm: DEFAULT_WALL_HEIGHT_CM,
+        roof: { ...DEFAULT_ROOF_CONFIG },
         walls: [],
         openings: [],
         rooms: [],
@@ -785,6 +793,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         criadoEm: project.criadoEm,
         origem: project.origem,
         heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
+        northAngleDeg: project.northAngleDeg ?? 0,
+        roof: project.roof ?? { ...DEFAULT_ROOF_CONFIG },
         walls: project.walls ?? [],
         openings: project.openings ?? [],
         rooms: project.rooms ?? [],
