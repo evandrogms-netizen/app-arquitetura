@@ -6,6 +6,11 @@ import {
   useRef,
   useState,
 } from 'react';
+import 'konva/lib/shapes/Arc';
+import 'konva/lib/shapes/Circle';
+import 'konva/lib/shapes/Line';
+import 'konva/lib/shapes/Rect';
+import 'konva/lib/shapes/Text';
 import {
   Arc,
   Circle,
@@ -15,11 +20,11 @@ import {
   Rect,
   Stage,
   Text,
-} from 'react-konva';
+} from 'react-konva/es/ReactKonvaCore';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import { useGesture } from '@use-gesture/react';
 import {
-  FLOOR_MATERIAL_INFO,
+  getFloorMaterialInfo,
   type Opening,
   type Point,
   type Room,
@@ -39,13 +44,13 @@ import {
   resolveWallStrokeColor,
   snapEndpointToWalls,
   snapToGrid,
+  sortFurnitureByLayer,
   wallLength,
   type SmartGuideLine,
 } from './geometry';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { TouchLoupe } from './TouchLoupe';
 import { FurnitureShape } from './FurnitureShapes';
-import { findCatalogItem } from '../../data/furnitureCatalog';
 import { computeRoofFootprint } from '../maquete3d/sceneMath';
 import { analyzeWindowSunlight } from '../sun/sunMath';
 
@@ -86,8 +91,7 @@ export function FloorplanCanvas({
 }: FloorplanCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 390, height: 640 });
-  const [stagePos, setStagePos] = useState({ x: 80, y: 180 });
-  const [stageScale, setStageScale] = useState(DEFAULT_SCALE);
+  const [viewport, setViewport] = useState({ x: 80, y: 180, scale: DEFAULT_SCALE });
   const [drawPreview, setDrawPreview] = useState<DrawPreview | null>(null);
   const isPinchingRef = useRef(false);
   const isPanningSingleRef = useRef(false);
@@ -121,6 +125,22 @@ export function FloorplanCanvas({
   const moveFurniture = useFloorplanStore((s) => s.moveFurniture);
   const clearSelection = useFloorplanStore((s) => s.clearSelection);
 
+  const sizeRef = useRef(size);
+  const viewportRef = useRef(viewport);
+  const wallsRef = useRef(walls);
+
+  useEffect(() => {
+    sizeRef.current = size;
+  }, [size]);
+
+  useEffect(() => {
+    viewportRef.current = viewport;
+  }, [viewport]);
+
+  useEffect(() => {
+    wallsRef.current = walls;
+  }, [walls]);
+
   const isDark = tema === 'escuro';
 
   const palette = useMemo(
@@ -131,7 +151,7 @@ export function FloorplanCanvas({
       wall: isDark ? '#EDF3F7' : '#2B2D2F',
       wallSelected: '#D95D39',
       wallPreview: isDark ? '#68B0D8' : '#1D4E6B',
-      wallHighlightGlow: isDark ? '#58B4E8' : '#2563EB',
+      wallHighlightGlow: isDark ? '#68B0D8' : '#1D4E6B',
       openingStroke: isDark ? '#68B0D8' : '#1D4E6B',
       openingSelected: '#D95D39',
       dimBg: isDark ? 'rgba(19, 41, 61, 0.94)' : 'rgba(255, 255, 255, 0.95)',
@@ -163,44 +183,42 @@ export function FloorplanCanvas({
   }, []);
 
   const recenter = useCallback(() => {
-    const bounds = getFloorplanBounds(walls);
+    const curWalls = wallsRef.current;
+    const curSize = sizeRef.current;
+    const bounds = getFloorplanBounds(curWalls);
     const pad = 120;
-    const fitScaleX = size.width / (bounds.widthCm + pad * 2);
-    const fitScaleY = (size.height - 130) / (bounds.heightCm + pad * 2);
+    const fitScaleX = curSize.width / (bounds.widthCm + pad * 2);
+    const fitScaleY = (curSize.height - 130) / (bounds.heightCm + pad * 2);
     const nextScale =
-      walls.length === 0
+      curWalls.length === 0
         ? DEFAULT_SCALE
         : Math.max(MIN_SCALE, Math.min(1.05, Math.min(fitScaleX, fitScaleY)));
 
-    const centerX = walls.length === 0 ? 200 : (bounds.minX + bounds.maxX) / 2;
-    const centerY = walls.length === 0 ? 150 : (bounds.minY + bounds.maxY) / 2;
+    const centerX = curWalls.length === 0 ? 200 : (bounds.minX + bounds.maxX) / 2;
+    const centerY = curWalls.length === 0 ? 150 : (bounds.minY + bounds.maxY) / 2;
 
-    setStageScale(nextScale);
-    setStagePos({
-      x: size.width / 2 - centerX * nextScale,
-      y: (size.height - 40) / 2 - centerY * nextScale,
+    setViewport({
+      x: curSize.width / 2 - centerX * nextScale,
+      y: (curSize.height - 40) / 2 - centerY * nextScale,
+      scale: nextScale,
     });
-  }, [size.height, size.width, walls]);
+  }, []);
 
-  const zoomBy = useCallback(
-    (factor: number) => {
-      setStageScale((prevScale) => {
-        const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prevScale * factor));
-        const cx = size.width / 2;
-        const cy = size.height / 2;
-        setStagePos((prevPos) => {
-          const worldX = (cx - prevPos.x) / prevScale;
-          const worldY = (cy - prevPos.y) / prevScale;
-          return {
-            x: cx - worldX * nextScale,
-            y: cy - worldY * nextScale,
-          };
-        });
-        return nextScale;
-      });
-    },
-    [size.height, size.width],
-  );
+  const zoomBy = useCallback((factor: number) => {
+    setViewport((prev) => {
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, prev.scale * factor));
+      const curSize = sizeRef.current;
+      const cx = curSize.width / 2;
+      const cy = curSize.height / 2;
+      const worldX = (cx - prev.x) / prev.scale;
+      const worldY = (cy - prev.y) / prev.scale;
+      return {
+        x: cx - worldX * nextScale,
+        y: cy - worldY * nextScale,
+        scale: nextScale,
+      };
+    });
+  }, []);
 
   // Centraliza na primeira vez e sempre que trocar de projeto/modelo
   const lastCenteredProjectRef = useRef<string | null>(null);
@@ -217,12 +235,16 @@ export function FloorplanCanvas({
       zoomIn: () => zoomBy(1.22),
       zoomOut: () => zoomBy(0.82),
       recenter,
-      getViewportCenter: () => ({
-        x: (size.width / 2 - stagePos.x) / stageScale,
-        y: ((size.height - 60) / 2 - stagePos.y) / stageScale,
-      }),
+      getViewportCenter: () => {
+        const vp = viewportRef.current;
+        const curSize = sizeRef.current;
+        return {
+          x: (curSize.width / 2 - vp.x) / vp.scale,
+          y: ((curSize.height - 60) / 2 - vp.y) / vp.scale,
+        };
+      },
     });
-  }, [onViewportApiReady, recenter, size.height, size.width, stagePos.x, stagePos.y, stageScale, zoomBy]);
+  }, [onViewportApiReady, recenter, zoomBy]);
 
   // Pinch-to-zoom centrado nos dedos + arrastar com 2 dedos
   useGesture(
@@ -239,14 +261,14 @@ export function FloorplanCanvas({
         const cy = oy - containerRect.top;
         const clampedScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
 
-        setStageScale((prevScale) => {
-          const worldX = (cx - stagePos.x) / prevScale;
-          const worldY = (cy - stagePos.y) / prevScale;
-          setStagePos({
+        setViewport((prev) => {
+          const worldX = (cx - prev.x) / prev.scale;
+          const worldY = (cy - prev.y) / prev.scale;
+          return {
             x: cx - worldX * clampedScale,
             y: cy - worldY * clampedScale,
-          });
-          return clampedScale;
+            scale: clampedScale,
+          };
         });
       },
       onPinchEnd: () => {
@@ -262,7 +284,7 @@ export function FloorplanCanvas({
       target: containerRef,
       pinch: {
         scaleBounds: { min: MIN_SCALE, max: MAX_SCALE },
-        from: () => [stageScale, 0],
+        from: () => [viewportRef.current.scale, 0],
       },
       eventOptions: { passive: false },
     },
@@ -274,11 +296,11 @@ export function FloorplanCanvas({
       const sx = rect ? clientX - rect.left : clientX;
       const sy = rect ? clientY - rect.top : clientY;
       return {
-        x: (sx - stagePos.x) / stageScale,
-        y: (sy - stagePos.y) / stageScale,
+        x: (sx - viewport.x) / viewport.scale,
+        y: (sy - viewport.y) / viewport.scale,
       };
     },
-    [stagePos.x, stagePos.y, stageScale],
+    [viewport.x, viewport.y, viewport.scale],
   );
 
   const getPointerClient = (e: KonvaEventObject<MouseEvent | TouchEvent>): Point | null => {
@@ -290,7 +312,36 @@ export function FloorplanCanvas({
     return { x: evt.clientX, y: evt.clientY };
   };
 
-  const snapThresholdCm = Math.max(35, Math.round(28 / stageScale));
+  const snapThresholdCm = Math.max(35, Math.round(28 / viewport.scale));
+
+  const findOpeningAtPoint = useCallback(
+    (worldPt: Point): Opening | undefined => {
+      let best: Opening | undefined;
+      let bestPerpDist = Infinity;
+      for (const op of openings) {
+        const w = walls.find((wall) => wall.id === op.wallId);
+        if (!w) continue;
+        const len = wallLength(w);
+        if (len < 1) continue;
+        const ux = (w.end.x - w.start.x) / len;
+        const uy = (w.end.y - w.start.y) / len;
+        const dx = worldPt.x - (w.start.x + ux * op.offsetCm);
+        const dy = worldPt.y - (w.start.y + uy * op.offsetCm);
+        const alongOffset = dx * ux + dy * uy;
+        const perpDist = Math.abs(dx * -uy + dy * ux);
+        if (
+          Math.abs(alongOffset) <= op.widthCm / 2 + 16 &&
+          perpDist <= 38 &&
+          perpDist < bestPerpDist
+        ) {
+          bestPerpDist = perpDist;
+          best = op;
+        }
+      }
+      return best;
+    },
+    [openings, walls],
+  );
 
   const handleStageDown = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
     if (isPinchingRef.current) return;
@@ -342,22 +393,13 @@ export function FloorplanCanvas({
     }
 
     if (activeTool === 'abertura') {
-      const clickedOpening = openings.find((op) => {
-        const w = walls.find((wall) => wall.id === op.wallId);
-        if (!w) return false;
-        const len = wallLength(w);
-        if (len < 1) return false;
-        const ux = (w.end.x - w.start.x) / len;
-        const uy = (w.end.y - w.start.y) / len;
-        const center = { x: w.start.x + ux * op.offsetCm, y: w.start.y + uy * op.offsetCm };
-        return distance(worldPt, center) <= Math.max(48, op.widthCm / 2 + 14);
-      });
+      const clickedOpening = findOpeningAtPoint(worldPt);
       if (clickedOpening) {
         selectOpening(clickedOpening.id);
         return;
       }
 
-      const openingHitRadius = Math.max(55, Math.round(42 / stageScale));
+      const openingHitRadius = Math.max(55, Math.round(42 / viewport.scale));
       const eligibleWalls = walls.filter((w) => wallLength(w) >= 60);
       const nearest = findNearestWall(worldPt, eligibleWalls, openingHitRadius);
       if (nearest) {
@@ -451,9 +493,17 @@ export function FloorplanCanvas({
       const dy = clientPt.y - lastPanPosRef.current.y;
       lastPanPosRef.current = clientPt;
       if (didPanDragRef.current) {
-        setStagePos((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
+        setViewport((prev) => ({ ...prev, x: prev.x + dx, y: prev.y + dy }));
       }
     }
+  };
+
+  const handleStageCancel = () => {
+    setDrawPreview(null);
+    isPanningSingleRef.current = false;
+    lastPanPosRef.current = null;
+    panStartClientRef.current = null;
+    didPanDragRef.current = false;
   };
 
   const handleStageUp = () => {
@@ -477,20 +527,11 @@ export function FloorplanCanvas({
       panStartClientRef.current
     ) {
       const worldPt = clientToWorld(panStartClientRef.current.x, panStartClientRef.current.y);
-      const hitOpening = openings.find((op) => {
-        const w = walls.find((wall) => wall.id === op.wallId);
-        if (!w) return false;
-        const len = wallLength(w);
-        if (len < 1) return false;
-        const ux = (w.end.x - w.start.x) / len;
-        const uy = (w.end.y - w.start.y) / len;
-        const center = { x: w.start.x + ux * op.offsetCm, y: w.start.y + uy * op.offsetCm };
-        return distance(worldPt, center) <= Math.max(42, op.widthCm / 2 + 10);
-      });
+      const hitOpening = findOpeningAtPoint(worldPt);
       if (hitOpening) {
         selectOpening(hitOpening.id);
       } else {
-        const hitWall = findNearestWall(worldPt, walls, Math.max(28, Math.round(22 / stageScale)));
+        const hitWall = findNearestWall(worldPt, walls, Math.max(28, Math.round(22 / viewport.scale)));
         if (hitWall) {
           selectWall(hitWall.wall.id);
         } else {
@@ -510,12 +551,12 @@ export function FloorplanCanvas({
   const gridLines = useMemo(() => {
     const minorStep = 50; // 0,50 m
     const majorStep = 100; // 1,00 m
-    const minWorldX = Math.floor((-stagePos.x / stageScale) / minorStep) * minorStep - majorStep;
+    const minWorldX = Math.floor((-viewport.x / viewport.scale) / minorStep) * minorStep - majorStep;
     const maxWorldX =
-      Math.ceil(((size.width - stagePos.x) / stageScale) / minorStep) * minorStep + majorStep;
-    const minWorldY = Math.floor((-stagePos.y / stageScale) / minorStep) * minorStep - majorStep;
+      Math.ceil(((size.width - viewport.x) / viewport.scale) / minorStep) * minorStep + majorStep;
+    const minWorldY = Math.floor((-viewport.y / viewport.scale) / minorStep) * minorStep - majorStep;
     const maxWorldY =
-      Math.ceil(((size.height - stagePos.y) / stageScale) / minorStep) * minorStep + majorStep;
+      Math.ceil(((size.height - viewport.y) / viewport.scale) / minorStep) * minorStep + majorStep;
 
     const vertical: Array<{ x: number; major: boolean }> = [];
     for (let x = minWorldX; x <= maxWorldX; x += minorStep) {
@@ -526,7 +567,7 @@ export function FloorplanCanvas({
       horizontal.push({ y, major: y % majorStep === 0 });
     }
     return { vertical, horizontal, minWorldX, maxWorldX, minWorldY, maxWorldY };
-  }, [size.height, size.width, stagePos.x, stagePos.y, stageScale]);
+  }, [size.height, size.width, viewport.x, viewport.y, viewport.scale]);
 
   const cornerPoints = useMemo(() => {
     const seen = new Map<string, Point>();
@@ -537,8 +578,23 @@ export function FloorplanCanvas({
     return Array.from(seen.values());
   }, [walls]);
 
+  const windowSunBeams = useMemo(
+    () => (sunEnabled ? analyzeWindowSunlight(walls, openings, sunHour, northAngleDeg) : []),
+    [sunEnabled, walls, openings, sunHour, northAngleDeg],
+  );
+
+  const sortedFurniture = useMemo(() => sortFurnitureByLayer(furniture), [furniture]);
+
+  const roofFootprint = useMemo(
+    () =>
+      roof?.visible && roof.style !== 'nenhum'
+        ? computeRoofFootprint(walls, rooms, roof.style === 'colonial' ? 70 : 40)
+        : null,
+    [roof, walls, rooms],
+  );
+
   const renderRoom = (room: Room) => {
-    const matInfo = FLOOR_MATERIAL_INFO[room.floorMaterial];
+    const matInfo = getFloorMaterialInfo(room.floorMaterial);
     const fill = isDark ? matInfo.fillEscuro : matInfo.fillPapel;
     const flatPoints = room.polygon.flatMap((p) => [p.x, p.y]);
     const isSelected = room.id === selectedRoomId;
@@ -559,7 +615,7 @@ export function FloorplanCanvas({
 
   const renderRoomLabelPill = (room: Room) => {
     const center = polygonCentroid(room.polygon);
-    const invScale = 1 / Math.max(0.45, Math.min(1.15, stageScale));
+    const invScale = 1 / Math.max(0.45, Math.min(1.15, viewport.scale));
     const nameFontSize = Math.max(11, Math.min(20, 12.5 * invScale));
     const areaFontSize = Math.max(10, Math.min(17, 11 * invScale));
     const pillW = Math.max(
@@ -814,17 +870,18 @@ export function FloorplanCanvas({
       <Stage
         width={size.width}
         height={size.height}
-        x={stagePos.x}
-        y={stagePos.y}
-        scaleX={stageScale}
-        scaleY={stageScale}
+        x={viewport.x}
+        y={viewport.y}
+        scaleX={viewport.scale}
+        scaleY={viewport.scale}
         onMouseDown={handleStageDown}
         onMouseMove={handleStageMove}
         onMouseUp={handleStageUp}
-        onMouseLeave={handleStageUp}
+        onMouseLeave={handleStageCancel}
         onTouchStart={handleStageDown}
         onTouchMove={handleStageMove}
         onTouchEnd={handleStageUp}
+        onTouchCancel={handleStageCancel}
       >
         {/* Camada 1: Grade técnica em metros */}
         <Layer listening={false}>
@@ -833,7 +890,7 @@ export function FloorplanCanvas({
               key={`gv-${line.x}`}
               points={[line.x, gridLines.minWorldY, line.x, gridLines.maxWorldY]}
               stroke={line.major ? palette.gridMajor : palette.gridMinor}
-              strokeWidth={line.major ? 1.6 / Math.max(0.5, stageScale) : 1 / Math.max(0.5, stageScale)}
+              strokeWidth={line.major ? 1.6 / Math.max(0.5, viewport.scale) : 1 / Math.max(0.5, viewport.scale)}
             />
           ))}
           {gridLines.horizontal.map((line) => (
@@ -841,7 +898,7 @@ export function FloorplanCanvas({
               key={`gh-${line.y}`}
               points={[gridLines.minWorldX, line.y, gridLines.maxWorldX, line.y]}
               stroke={line.major ? palette.gridMajor : palette.gridMinor}
-              strokeWidth={line.major ? 1.6 / Math.max(0.5, stageScale) : 1 / Math.max(0.5, stageScale)}
+              strokeWidth={line.major ? 1.6 / Math.max(0.5, viewport.scale) : 1 / Math.max(0.5, viewport.scale)}
             />
           ))}
         </Layer>
@@ -852,7 +909,7 @@ export function FloorplanCanvas({
         {/* Camada 2.2: Feixes dourados de sol entrando pelas janelas */}
         {sunEnabled && (
           <Layer listening={false}>
-            {analyzeWindowSunlight(walls, openings, sunHour, northAngleDeg).map((beam) => (
+            {windowSunBeams.map((beam) => (
               <Line
                 key={beam.openingId}
                 points={[
@@ -875,48 +932,34 @@ export function FloorplanCanvas({
 
         {/* Camada 2.5: Móveis ordenados (tapetes embaixo -> móveis -> coberturas/telhados em cima) */}
         <Layer listening={activeTool === 'mover'}>
-          {[...furniture]
-            .sort((a, b) => {
-              const rank = (id: string) => {
-                const sh = findCatalogItem(id)?.shape;
-                if (sh === 'rug' || sh === 'bath-rug') return 0;
-                if (sh === 'pergola' || sh === 'roof-detail') return 2;
-                return 1;
-              };
-              return rank(a.catalogId) - rank(b.catalogId);
-            })
-            .map((item) => (
-              <FurnitureShape
-                key={item.id}
-                item={item}
-                isSelected={item.id === selectedFurnitureId}
-                isDark={isDark}
-                draggable={activeTool === 'mover'}
-                onSelect={() => selectFurniture(item.id)}
-                onDragEnd={(x, y) => moveFurniture(item.id, x, y, true)}
-              />
-            ))}
+          {sortedFurniture.map((item) => (
+            <FurnitureShape
+              key={item.id}
+              item={item}
+              isSelected={item.id === selectedFurnitureId}
+              isDark={isDark}
+              draggable={activeTool === 'mover'}
+              onSelect={() => selectFurniture(item.id)}
+              onDragEnd={(x, y) => moveFurniture(item.id, x, y, true)}
+            />
+          ))}
         </Layer>
 
         {/* Camada 2.8: Projeção opcional do beiral do telhado */}
-        {roof?.visible && roof.style !== 'nenhum' && (() => {
-          const fp = computeRoofFootprint(walls, rooms, roof.style === 'colonial' ? 70 : 40);
-          if (!fp) return null;
-          return (
-            <Layer listening={false}>
-              <Rect
-                x={fp.minX}
-                y={fp.minY}
-                width={fp.widthCm}
-                height={fp.depthCm}
-                stroke={roof.color}
-                strokeWidth={3.5}
-                dash={[18, 12]}
-                opacity={0.7}
-              />
-            </Layer>
-          );
-        })()}
+        {roofFootprint && roof && (
+          <Layer listening={false}>
+            <Rect
+              x={roofFootprint.minX}
+              y={roofFootprint.minY}
+              width={roofFootprint.widthCm}
+              height={roofFootprint.depthCm}
+              stroke={roof.color}
+              strokeWidth={3.5}
+              dash={[18, 12]}
+              opacity={0.7}
+            />
+          </Layer>
+        )}
 
         {/* Camada 3: Paredes, aberturas, destaques de Portas e cotas */}
         <Layer listening={false}>
@@ -985,7 +1028,7 @@ export function FloorplanCanvas({
                 key={`guide-${idx}`}
                 points={[g.start.x, g.start.y, g.end.x, g.end.y]}
                 stroke={palette.wallHighlightGlow}
-                strokeWidth={2.5 / Math.max(0.5, stageScale)}
+                strokeWidth={2.5 / Math.max(0.5, viewport.scale)}
                 dash={[12, 8]}
                 opacity={0.85}
               />

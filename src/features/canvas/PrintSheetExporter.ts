@@ -1,18 +1,24 @@
 import {
-  FLOOR_MATERIAL_INFO,
+  getFloorMaterialInfo,
+  isWindowOpening,
   type FloorplanProject,
   type FurnitureItem,
+  type Opening,
+  type Wall,
 } from '../../types/floorplan';
 import { findCatalogItem } from '../../data/furnitureCatalog';
 import {
   formatAreaM2,
   formatMeters,
-  getFloorplanBounds,
-  getWallSegmentsWithOpenings as getWallSegments,
+  getProjectBoundsWithFurniture,
+  getWallSegmentsWithOpenings,
   polygonCentroid,
   resolveWallStrokeColor,
+  sortFurnitureByLayer,
   wallLength,
 } from './geometry';
+import { slugifyFileName } from '../../utils/text';
+import { saveOrShareBlob } from '../../utils/shareFile';
 
 export type SheetStyle = 'papel' | 'blueprint';
 
@@ -107,6 +113,11 @@ function drawFurnitureOnCtx(
     ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.fillStyle = fill;
     ctx.beginPath(); ctx.arc(0, 0, Math.max(8, r - 14), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  } else if (shape === 'game-table' && catalog?.variant === 'trampoline') {
+    const r = Math.min(hw, hd);
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#2E353B';
+    ctx.beginPath(); ctx.arc(0, 0, Math.max(10, r - 18), 0, Math.PI * 2); ctx.fill();
   } else if (shape === 'person') {
     ctx.beginPath();
     ctx.ellipse(0, 0, hw, hd, 0, 0, Math.PI * 2);
@@ -115,7 +126,7 @@ function drawFurnitureOnCtx(
     ctx.beginPath();
     ctx.arc(0, 0, Math.min(14, Math.min(hw, hd) * 0.6), 0, Math.PI * 2);
     ctx.fill(); ctx.stroke();
-  } else if (shape === 'rug') {
+  } else if (shape === 'rug' || shape === 'bath-rug') {
     ctx.globalAlpha = 0.88;
     if (catalog?.variant === 'round') {
       ctx.beginPath(); ctx.arc(0, 0, Math.min(hw, hd), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -151,6 +162,124 @@ function drawFurnitureOnCtx(
   ctx.restore();
 }
 
+export function drawOpeningOnCtx(
+  ctx: CanvasRenderingContext2D,
+  op: Opening,
+  wall: Wall,
+  clearBg: string,
+  accentColor: string,
+  isBlue: boolean,
+) {
+  const len = wallLength(wall);
+  if (len < 1) return;
+  const angle = Math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x);
+  const ux = (wall.end.x - wall.start.x) / len;
+  const uy = (wall.end.y - wall.start.y) / len;
+  const cx = wall.start.x + ux * op.offsetCm;
+  const cy = wall.start.y + uy * op.offsetCm;
+  const halfW = op.widthCm / 2;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.fillStyle = clearBg;
+  ctx.fillRect(-halfW, -wall.thicknessCm / 2 - 2, op.widthCm, wall.thicknessCm + 4);
+  ctx.strokeStyle = accentColor;
+  ctx.fillStyle = accentColor;
+
+  if (op.type === 'porta' || op.type === 'porta-pivotante' || op.type === 'portao-social') {
+    const hingeX = op.type === 'porta-pivotante' ? -halfW + 18 : -halfW;
+    const radius = op.type === 'porta-pivotante' ? Math.max(20, op.widthCm - 18) : op.widthCm;
+    ctx.scale(op.hingeSide, op.swingSide);
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(hingeX, 0, radius, 0, Math.PI / 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = op.type === 'portao-social' ? 6 : 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hingeX, 0);
+    ctx.lineTo(hingeX, radius);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(hingeX, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (op.type === 'porta-dupla' || op.type === 'portao-duplo') {
+    ctx.scale(1, op.swingSide);
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.arc(-halfW, 0, halfW, 0, Math.PI / 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(halfW, 0, halfW, Math.PI / 2, Math.PI);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = op.type === 'portao-duplo' ? 6 : 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-halfW, 0);
+    ctx.lineTo(-halfW, halfW);
+    ctx.moveTo(halfW, 0);
+    ctx.lineTo(halfW, halfW);
+    ctx.stroke();
+  } else if (op.type === 'porta-correr' || op.type === 'portao-correr') {
+    ctx.lineWidth = op.type === 'portao-correr' ? 7 : 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-halfW, -5);
+    ctx.lineTo(4, -5);
+    ctx.moveTo(-4, 5);
+    ctx.lineTo(halfW, 5);
+    ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(-halfW, 0);
+    ctx.lineTo(halfW, 0);
+    ctx.stroke();
+  } else if (op.type === 'portao-garagem') {
+    ctx.fillStyle = isBlue ? 'rgba(217,93,57,0.22)' : 'rgba(29,78,107,0.16)';
+    ctx.fillRect(-halfW, -wall.thicknessCm / 2 + 1, op.widthCm, wall.thicknessCm - 2);
+    ctx.lineWidth = 2.8;
+    ctx.strokeRect(-halfW, -wall.thicknessCm / 2 + 1, op.widthCm, wall.thicknessCm - 2);
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([10, 6]);
+    ctx.beginPath();
+    ctx.moveTo(-halfW, -18);
+    ctx.lineTo(halfW, -18);
+    ctx.moveTo(-halfW, 18);
+    ctx.lineTo(halfW, 18);
+    ctx.stroke();
+  } else if (op.type === 'vao-aberto') {
+    ctx.globalAlpha = 0.6;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(-halfW, 0);
+    ctx.lineTo(halfW, 0);
+    ctx.stroke();
+  } else if (isWindowOpening(op.type)) {
+    ctx.fillStyle = isBlue ? 'rgba(104,176,216,0.28)' : 'rgba(168,216,234,0.45)';
+    ctx.fillRect(-halfW, -wall.thicknessCm / 2 + 2, op.widthCm, wall.thicknessCm - 4);
+    ctx.lineWidth = op.type === 'janela-grande' ? 3 : 2.4;
+    if (op.type === 'janela-alta') {
+      ctx.setLineDash([6, 4]);
+    }
+    ctx.strokeRect(-halfW, -wall.thicknessCm / 2 + 2, op.widthCm, wall.thicknessCm - 4);
+    ctx.setLineDash([]);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-halfW, 0);
+    ctx.lineTo(halfW, 0);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 export function renderPrintSheetCanvas(
   project: FloorplanProject,
   authorName: string,
@@ -159,7 +288,8 @@ export function renderPrintSheetCanvas(
   const canvas = document.createElement('canvas');
   canvas.width = SHEET_W;
   canvas.height = SHEET_H;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas_unavailable');
 
   const isBlue = style === 'blueprint';
   const bg = isBlue ? '#13293D' : '#F7F4ED';
@@ -204,36 +334,19 @@ export function renderPrintSheetCanvas(
   // Área útil da planta (deixa margem para carimbo no canto inferior direito)
   const drawArea = { x: 140, y: 140, w: SHEET_W - 280, h: SHEET_H - 360 };
 
-  const bounds = getFloorplanBounds(project.walls);
-  const allMinX = project.furniture.reduce(
-    (m, f) => Math.min(m, f.x - Math.max(f.widthCm, f.depthCm) / 2),
-    bounds.minX,
-  );
-  const allMaxX = project.furniture.reduce(
-    (m, f) => Math.max(m, f.x + Math.max(f.widthCm, f.depthCm) / 2),
-    bounds.maxX,
-  );
-  const allMinY = project.furniture.reduce(
-    (m, f) => Math.min(m, f.y - Math.max(f.widthCm, f.depthCm) / 2),
-    bounds.minY,
-  );
-  const allMaxY = project.furniture.reduce(
-    (m, f) => Math.max(m, f.y + Math.max(f.widthCm, f.depthCm) / 2),
-    bounds.maxY,
-  );
-
-  const worldW = Math.max(200, allMaxX - allMinX);
-  const worldH = Math.max(200, allMaxY - allMinY);
+  const bounds = getProjectBoundsWithFurniture(project.walls, project.furniture);
+  const worldW = Math.max(200, bounds.widthCm);
+  const worldH = Math.max(200, bounds.heightCm);
   const scale = Math.min(
     (drawArea.w - 160) / worldW,
     (drawArea.h - 140) / worldH,
     2.6,
   );
 
-  const offsetX =
-    drawArea.x + drawArea.w / 2 - ((allMinX + allMaxX) / 2) * scale;
-  const offsetY =
-    drawArea.y + drawArea.h / 2 - ((allMinY + allMaxY) / 2) * scale;
+  const planCenterX = (bounds.minX + bounds.maxX) / 2;
+  const planCenterY = (bounds.minY + bounds.maxY) / 2;
+  const offsetX = drawArea.x + drawArea.w / 2 - planCenterX * scale;
+  const offsetY = drawArea.y + drawArea.h / 2 - planCenterY * scale;
 
   ctx.save();
   ctx.translate(offsetX, offsetY);
@@ -242,7 +355,7 @@ export function renderPrintSheetCanvas(
   // Cômodos
   for (const room of project.rooms) {
     if (room.polygon.length < 3) continue;
-    const mat = FLOOR_MATERIAL_INFO[room.floorMaterial];
+    const mat = getFloorMaterialInfo(room.floorMaterial);
     ctx.fillStyle = isBlue ? mat.fillEscuro : mat.fillPapel;
     ctx.beginPath();
     ctx.moveTo(room.polygon[0].x, room.polygon[0].y);
@@ -251,7 +364,7 @@ export function renderPrintSheetCanvas(
     }
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = room.wallColor;
+    ctx.strokeStyle = resolveWallStrokeColor(room.wallColor, isBlue);
     ctx.lineWidth = 3;
     ctx.stroke();
 
@@ -267,15 +380,7 @@ export function renderPrintSheetCanvas(
   }
 
   // Móveis ordenados (tapetes embaixo -> móveis -> coberturas/telhados em cima)
-  const sortedFurniture = [...project.furniture].sort((a, b) => {
-    const rank = (id: string) => {
-      const sh = findCatalogItem(id)?.shape;
-      if (sh === 'rug' || sh === 'bath-rug') return 0;
-      if (sh === 'pergola' || sh === 'roof-detail') return 2;
-      return 1;
-    };
-    return rank(a.catalogId) - rank(b.catalogId);
-  });
+  const sortedFurniture = sortFurnitureByLayer(project.furniture);
   for (const mov of sortedFurniture) {
     drawFurnitureOnCtx(ctx, mov, wallColor, textColor);
   }
@@ -285,7 +390,7 @@ export function renderPrintSheetCanvas(
   for (const wall of project.walls) {
     ctx.strokeStyle = resolveWallStrokeColor(wall.color, isBlue, wallColor);
     ctx.lineWidth = wall.thicknessCm;
-    const segs = getWallSegments(wall, project.openings);
+    const segs = getWallSegmentsWithOpenings(wall, project.openings);
     for (const seg of segs) {
       ctx.beginPath();
       ctx.moveTo(seg.start.x, seg.start.y);
@@ -294,61 +399,14 @@ export function renderPrintSheetCanvas(
     }
   }
 
-  // Portas e janelas
+  // Portas, janelas e portões (todos os 12 tipos)
   for (const op of project.openings) {
     const wall = project.walls.find((w) => w.id === op.wallId);
     if (!wall) continue;
-    const len = wallLength(wall);
-    if (len < 1) continue;
-    const angle = Math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x);
-    const ux = (wall.end.x - wall.start.x) / len;
-    const uy = (wall.end.y - wall.start.y) / len;
-    const cx = wall.start.x + ux * op.offsetCm;
-    const cy = wall.start.y + uy * op.offsetCm;
-    const halfW = op.widthCm / 2;
-
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
-    ctx.fillStyle = paperInner;
-    ctx.fillRect(-halfW, -wall.thicknessCm / 2 - 2, op.widthCm, wall.thicknessCm + 4);
-    ctx.strokeStyle = accentColor;
-
-    if (op.type === 'porta') {
-      ctx.scale(op.hingeSide, op.swingSide);
-      ctx.lineWidth = 2.6;
-      ctx.setLineDash([8, 6]);
-      ctx.beginPath();
-      ctx.arc(-halfW, 0, op.widthCm, 0, Math.PI / 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(-halfW, 0);
-      ctx.lineTo(-halfW, op.widthCm);
-      ctx.stroke();
-    } else if (op.type === 'porta-correr') {
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      ctx.moveTo(-halfW, -5);
-      ctx.lineTo(4, -5);
-      ctx.moveTo(-4, 5);
-      ctx.lineTo(halfW, 5);
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = isBlue ? 'rgba(104,176,216,0.28)' : 'rgba(168,216,234,0.45)';
-      ctx.fillRect(-halfW, -wall.thicknessCm / 2 + 2, op.widthCm, wall.thicknessCm - 4);
-      ctx.lineWidth = 2.4;
-      ctx.strokeRect(-halfW, -wall.thicknessCm / 2 + 2, op.widthCm, wall.thicknessCm - 4);
-      ctx.beginPath();
-      ctx.moveTo(-halfW, 0);
-      ctx.lineTo(halfW, 0);
-      ctx.stroke();
-    }
-    ctx.restore();
+    drawOpeningOnCtx(ctx, op, wall, paperInner, accentColor, isBlue);
   }
 
-  // Cotas das paredes
+  // Cotas das paredes orientadas para fora do centro da planta
   ctx.font = '600 15px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -357,10 +415,14 @@ export function renderPrintSheetCanvas(
     if (len < 40) continue;
     const midX = (wall.start.x + wall.end.x) / 2;
     const midY = (wall.start.y + wall.end.y) / 2;
-    const nx = -(wall.end.y - wall.start.y) / len;
-    const ny = (wall.end.x - wall.start.x) / len;
-    const lx = midX + nx * 32;
-    const ly = midY + ny * 32;
+    let nx = -(wall.end.y - wall.start.y) / len;
+    let ny = (wall.end.x - wall.start.x) / len;
+    if ((midX - planCenterX) * nx + (midY - planCenterY) * ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const lx = midX + nx * 34;
+    const ly = midY + ny * 34;
     const label = formatMeters(len);
 
     ctx.fillStyle = paperInner;
@@ -434,21 +496,21 @@ export function renderPrintSheetCanvas(
   ctx.fillText('PROJETO', stampX + 28, stampY + 34);
   ctx.fillStyle = textColor;
   ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(project.nome.slice(0, 28) || 'Minha prancheta', stampX + 28, stampY + 72);
+  ctx.fillText(project.nome.trim() || 'Minha prancheta', stampX + 28, stampY + 72, stampW - 56);
 
   ctx.fillStyle = mutedText;
   ctx.font = 'bold 18px "Plus Jakarta Sans", sans-serif';
   ctx.fillText('ARQUITETO(A)', stampX + 28, stampY + 132);
   ctx.fillStyle = textColor;
   ctx.font = 'bold 28px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(authorName.trim() || 'Autor livre', stampX + 28, stampY + 170);
+  ctx.fillText(authorName.trim() || 'Autor livre', stampX + 28, stampY + 170, 404);
 
   ctx.fillStyle = mutedText;
   ctx.font = 'bold 18px "Plus Jakarta Sans", sans-serif';
   ctx.fillText('ÁREA TOTAL', stampX + 488, stampY + 132);
   ctx.fillStyle = accentColor;
   ctx.font = 'bold 28px "JetBrains Mono", monospace';
-  ctx.fillText(formatAreaM2(totalArea), stampX + 488, stampY + 170);
+  ctx.fillText(formatAreaM2(totalArea), stampX + 488, stampY + 170, stampW - 488 - 28);
 
   ctx.fillStyle = mutedText;
   ctx.font = '600 17px "JetBrains Mono", monospace';
@@ -458,37 +520,49 @@ export function renderPrintSheetCanvas(
   return canvas;
 }
 
-function slugFileName(name: string): string {
-  const clean = name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-  return `tracolab-${clean || 'planta'}`;
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((result) => {
+      if (result) resolve(result);
+      else reject(new Error('Falha ao gerar imagem da prancha'));
+    }, 'image/png');
+  });
 }
 
-export function downloadPrintSheetPng(
+export async function downloadPrintSheetPng(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
-): void {
+): Promise<'shared' | 'downloaded'> {
   const canvas = renderPrintSheetCanvas(project, authorName, style);
-  const url = canvas.toDataURL('image/png');
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${slugFileName(project.nome)}.png`;
-  link.click();
+  try {
+    const blob = await canvasToPngBlob(canvas);
+    const fileName = `tracolab-${slugifyFileName(project.nome)}.png`;
+    return await saveOrShareBlob(blob, fileName, {
+      title: `TraçoLab — ${project.nome}`,
+      text: `Planta criada por ${authorName || 'Autor livre'} no TraçoLab`,
+      dialogTitle: 'Salvar ou compartilhar imagem',
+    });
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 export async function downloadPrintSheetPdf(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
-): Promise<void> {
+): Promise<'shared' | 'downloaded'> {
   const { jsPDF } = await import('jspdf');
   const canvas = renderPrintSheetCanvas(project, authorName, style);
-  const imgData = canvas.toDataURL('image/png');
+  let imgData: string;
+  try {
+    imgData = canvas.toDataURL('image/png');
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 
   const pdf = new jsPDF({
     orientation: 'landscape',
@@ -497,7 +571,13 @@ export async function downloadPrintSheetPdf(
   });
   // A4 paisagem: 297 × 210 mm
   pdf.addImage(imgData, 'PNG', 8, 8, 281, 187);
-  pdf.save(`${slugFileName(project.nome)}.pdf`);
+  const blob = pdf.output('blob');
+  const fileName = `tracolab-${slugifyFileName(project.nome)}.pdf`;
+  return await saveOrShareBlob(blob, fileName, {
+    title: `TraçoLab — ${project.nome} (A4)`,
+    text: `Folha A4 pronta para imprimir de ${project.nome}`,
+    dialogTitle: 'Salvar ou compartilhar folha A4',
+  });
 }
 
 export async function sharePrintSheet(
@@ -506,51 +586,23 @@ export async function sharePrintSheet(
   style: SheetStyle,
 ): Promise<'shared' | 'downloaded'> {
   const canvas = renderPrintSheetCanvas(project, authorName, style);
-  const fileName = `${slugFileName(project.nome)}.png`;
-
-  // Dentro do aplicativo Android, usa compartilhamento nativo (WhatsApp, galeria, etc.)
-  const { Capacitor } = await import('@capacitor/core');
-  if (Capacitor.isNativePlatform()) {
-    const [{ Filesystem, Directory }, { Share }] = await Promise.all([
-      import('@capacitor/filesystem'),
-      import('@capacitor/share'),
-    ]);
-    const dataUrl = canvas.toDataURL('image/png');
-    const base64Data = dataUrl.split(',')[1] ?? '';
-    const saved = await Filesystem.writeFile({
-      path: fileName,
-      data: base64Data,
-      directory: Directory.Cache,
-    });
-    await Share.share({
-      title: `TraçoLab — ${project.nome}`,
-      text: `Confira a planta criada por ${authorName || 'mim'} no TraçoLab!`,
-      url: saved.uri,
-      dialogTitle: 'Compartilhar prancha',
-    });
-    return 'shared';
-  }
-
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, 'image/png'),
-  );
-
-  if (blob && typeof navigator !== 'undefined' && navigator.share) {
-    const file = new File([blob], fileName, {
-      type: 'image/png',
-    });
-    if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({
+  try {
+    const blob = await canvasToPngBlob(canvas);
+    const fileName = `tracolab-${slugifyFileName(project.nome)}.png`;
+    return await saveOrShareBlob(
+      blob,
+      fileName,
+      {
         title: `TraçoLab — ${project.nome}`,
         text: `Confira a planta criada por ${authorName || 'mim'} no TraçoLab!`,
-        files: [file],
-      });
-      return 'shared';
-    }
+        dialogTitle: 'Compartilhar prancha',
+      },
+      true,
+    );
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  downloadPrintSheetPng(project, authorName, style);
-  return 'downloaded';
 }
 
 export async function buildPrintSheetBlob(
@@ -559,16 +611,15 @@ export async function buildPrintSheetBlob(
   style: SheetStyle,
 ): Promise<{ blob: Blob; fileName: string; mimeType: 'image/png' }> {
   const canvas = renderPrintSheetCanvas(project, authorName, style);
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((result) => {
-      if (result) resolve(result);
-      else reject(new Error('Falha ao gerar imagem da prancha'));
-    }, 'image/png');
-  });
-
-  return {
-    blob,
-    fileName: `${slugFileName(project.nome)}-${style}.png`,
-    mimeType: 'image/png',
-  };
+  try {
+    const blob = await canvasToPngBlob(canvas);
+    return {
+      blob,
+      fileName: `tracolab-${slugifyFileName(project.nome)}-${style}.png`,
+      mimeType: 'image/png',
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }

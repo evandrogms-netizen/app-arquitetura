@@ -75,13 +75,22 @@ export async function notifyNativeAppReady(): Promise<void> {
  * Procura por novidades no GitHub Pages gratuito e baixa em segundo plano no APK.
  * Nunca trava o app nem gera erro se estiver sem internet ou no navegador.
  */
+const OTA_FETCH_TIMEOUT_MS = 10_000;
+
 export async function checkForAppUpdate(): Promise<ReadyAppUpdate | null> {
   if (!Capacitor.isNativePlatform()) return null;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
 
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller
+    ? globalThis.setTimeout(() => controller.abort(), OTA_FETCH_TIMEOUT_MS)
+    : null;
+
   try {
     const res = await fetch(`${OTA_VERSION_URL}?t=${Date.now()}`, {
       cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!res.ok) return null;
 
@@ -92,10 +101,21 @@ export async function checkForAppUpdate(): Promise<ReadyAppUpdate | null> {
     if (!isNewerVersion(currentVersion, remote.version)) return null;
 
     const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
-    const bundle = await CapacitorUpdater.download({
-      url: remote.url,
-      version: remote.version,
-    });
+    const listed = await CapacitorUpdater.list().catch(() => ({
+      bundles: [] as BundleInfo[],
+    }));
+    const existing = listed.bundles.find(
+      (b) =>
+        b.version === remote.version &&
+        b.status !== 'error' &&
+        b.status !== 'downloading',
+    );
+    const bundle =
+      existing ??
+      (await CapacitorUpdater.download({
+        url: remote.url,
+        version: remote.version,
+      }));
 
     return {
       version: remote.version,
@@ -104,6 +124,10 @@ export async function checkForAppUpdate(): Promise<ReadyAppUpdate | null> {
     };
   } catch {
     return null;
+  } finally {
+    if (timeoutId !== null) {
+      globalThis.clearTimeout(timeoutId);
+    }
   }
 }
 

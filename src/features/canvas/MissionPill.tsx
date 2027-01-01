@@ -49,14 +49,13 @@ export function MissionPill({ project }: MissionPillProps) {
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
-          className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-sm backdrop-blur-md transition active:scale-95"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold shadow-sm backdrop-blur-md transition active:scale-95"
           style={{
             backgroundColor: evaluation.allDone
               ? 'var(--musgo)'
               : 'color-mix(in srgb, var(--bg-superficie) 92%, transparent)',
             borderColor: evaluation.allDone ? 'var(--musgo)' : 'var(--terracota)',
             color: evaluation.allDone ? '#FFFFFF' : 'var(--texto)',
-            minBlockSize: '34px',
           }}
         >
           <Award
@@ -88,16 +87,14 @@ export function MissionPill({ project }: MissionPillProps) {
           onClick={abandonMission}
           aria-label="Fechar desafio atual"
           title="Fechar desafio"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full border shadow-sm backdrop-blur-md transition active:scale-95"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-full border shadow-sm backdrop-blur-md transition active:scale-95"
           style={{
             backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
             borderColor: 'var(--borda)',
             color: 'var(--texto-suave)',
-            minBlockSize: '34px',
-            minInlineSize: '34px',
           }}
         >
-          <X className="h-3.5 w-3.5" aria-hidden="true" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
@@ -108,7 +105,7 @@ export function MissionPill({ project }: MissionPillProps) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.22 }}
-            className="flex items-center gap-2 rounded-2xl border px-3 py-2 text-xs font-bold shadow-md"
+            className="flex items-center gap-2 rounded-2xl border px-3 py-1.5 text-xs font-bold shadow-md"
             style={{
               backgroundColor: 'var(--musgo)',
               borderColor: 'var(--musgo)',
@@ -121,10 +118,10 @@ export function MissionPill({ project }: MissionPillProps) {
               type="button"
               onClick={dismissCelebration}
               aria-label="Fechar aviso de medalha"
-              className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-lg"
-              style={{ backgroundColor: 'rgba(255,255,255,0.2)', minBlockSize: '28px', minInlineSize: '28px' }}
+              className="ml-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+              style={{ backgroundColor: 'rgba(255,255,255,0.2)' }}
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </motion.div>
         )}
@@ -166,12 +163,11 @@ export function MissionPill({ project }: MissionPillProps) {
             <button
               type="button"
               onClick={abandonMission}
-              className="mt-3 w-full rounded-xl border py-1.5 text-[11px] font-semibold transition active:scale-95"
+              className="mt-3 min-h-[44px] w-full rounded-xl border py-2 text-[11px] font-semibold transition active:scale-95"
               style={{
                 borderColor: 'var(--borda)',
                 color: 'var(--texto-suave)',
                 backgroundColor: 'var(--bg-app)',
-                minBlockSize: '36px',
               }}
             >
               Sair deste desafio (sem perda)

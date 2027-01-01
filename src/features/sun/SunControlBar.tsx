@@ -50,12 +50,11 @@ export function SunControlBar({
             type="button"
             onClick={onTogglePlay}
             aria-label={playing ? 'Pausar movimento do sol' : 'Animar passagem do dia'}
-            className="inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold transition active:scale-95"
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-3 text-[11px] font-bold transition active:scale-95"
             style={{
               backgroundColor: playing ? 'var(--terracota)' : 'var(--bg-app)',
               borderColor: playing ? 'var(--terracota)' : 'var(--borda)',
               color: playing ? '#FFFFFF' : 'var(--texto)',
-              minBlockSize: '36px',
             }}
           >
             {playing ? (
@@ -77,12 +76,11 @@ export function SunControlBar({
             onClick={onRotateNorth}
             aria-label={`Girar Norte em 45 graus (atual ${northAngleDeg} graus)`}
             title="Girar Norte 45°"
-            className="inline-flex h-9 items-center gap-1 rounded-xl border px-2 text-[11px] font-bold transition active:scale-95"
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold transition active:scale-95"
             style={{
               backgroundColor: 'var(--bg-app)',
               borderColor: 'var(--borda)',
               color: 'var(--primaria)',
-              minBlockSize: '36px',
             }}
           >
             <Compass
@@ -95,7 +93,7 @@ export function SunControlBar({
         </div>
       </div>
 
-      <div className="mt-2 flex items-center gap-2">
+      <div className="mt-1 flex items-center gap-2">
         <span className="numero-medida text-[10px] font-semibold" style={{ color: 'var(--texto-suave)' }}>
           06:00
         </span>
@@ -110,8 +108,7 @@ export function SunControlBar({
           step={0.25}
           value={hour}
           onChange={(e) => onHourChange(Number(e.target.value))}
-          className="h-6 flex-1 cursor-pointer accent-[#D95D39]"
-          style={{ minBlockSize: '28px' }}
+          className="min-h-[44px] flex-1 cursor-pointer accent-[#D95D39]"
         />
         <span className="numero-medida text-[10px] font-semibold" style={{ color: 'var(--texto-suave)' }}>
           18:00

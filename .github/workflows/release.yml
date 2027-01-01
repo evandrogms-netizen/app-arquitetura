@@ -35,7 +35,7 @@ jobs:
       - name: Definir versão
         id: meta
         run: |
-          APP_VERSION="1.2.${{ github.run_number }}"
+          APP_VERSION="1.3.${{ github.run_number }}"
           echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
 

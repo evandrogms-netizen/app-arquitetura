@@ -1,4 +1,4 @@
-import type { FloorplanProject, RoomKind } from '../types/floorplan';
+import { isWindowOpening, type FloorplanProject, type RoomKind } from '../types/floorplan';
 import { analyzeFloorplan } from '../services/architectRules';
 
 export interface MissionCriterion {
@@ -24,8 +24,6 @@ export interface ClientMission {
   titulo: string;
   pedido: string;
   dicaOpcional: string;
-  larguraSugeridaM: number;
-  comprimentoSugeridoM: number;
   criteria: MissionCriterion[];
 }
 
@@ -51,8 +49,6 @@ export const CLIENT_MISSIONS: ClientMission[] = [
     pedido:
       'Quero um quarto compacto com até 14 m² que caiba cama, escrivaninha gamer e cadeira giratória, com janela para entrar luz e porta livre.',
     dicaOpcional: 'Tente começar com 4,00 × 3,00 m (12 m²) e coloque a mesa perto da janela.',
-    larguraSugeridaM: 4,
-    comprimentoSugeridoM: 3,
     criteria: [
       { id: 'c1', label: 'Fechar pelo menos 1 cômodo', type: 'min-rooms', value: 1 },
       { id: 'c2', label: 'Área total até 14 m²', type: 'max-area', value: 14 },
@@ -69,8 +65,6 @@ export const CLIENT_MISSIONS: ClientMission[] = [
     pedido:
       'Sonho com uma casa relaxante perto da praia com piscina, churrasqueira e espaço bom para receber os amigos no fim de semana.',
     dicaOpcional: 'Deixe um espaço aberto ou com piso de deque ao redor da piscina.',
-    larguraSugeridaM: 9,
-    comprimentoSugeridoM: 7,
     criteria: [
       { id: 'c1', label: 'Fechar pelo menos 2 cômodos', type: 'min-rooms', value: 2 },
       { id: 'c2', label: 'Área total de pelo menos 30 m²', type: 'min-area', value: 30 },
@@ -86,8 +80,6 @@ export const CLIENT_MISSIONS: ClientMission[] = [
     pedido:
       'Preciso de um espaço pequenininho e prático com cama, geladeira, fogão e vaso sanitário, tudo bem organizado e ventilado.',
     dicaOpcional: 'Separe o banheiro com uma parede interna para deixar o ambiente confortável.',
-    larguraSugeridaM: 6,
-    comprimentoSugeridoM: 4.5,
     criteria: [
       { id: 'c1', label: 'Ter pelo menos 2 cômodos', type: 'min-rooms', value: 2 },
       { id: 'c2', label: 'Área total até 35 m²', type: 'max-area', value: 35 },
@@ -103,8 +95,6 @@ export const CLIENT_MISSIONS: ClientMission[] = [
     pedido:
       'Quero uma cabana aconchegante cercada de árvores, com bastante luz natural e um lugar para ler ou descansar.',
     dicaOpcional: 'Coloque pelo menos duas janelas grandes para a brisa passar pela cabana.',
-    larguraSugeridaM: 6,
-    comprimentoSugeridoM: 5,
     criteria: [
       { id: 'c1', label: 'Fechar pelo menos 1 cômodo', type: 'min-rooms', value: 1 },
       { id: 'c2', label: 'Colocar pelo menos 2 janelas', type: 'min-windows', value: 2 },
@@ -120,8 +110,6 @@ export const CLIENT_MISSIONS: ClientMission[] = [
     pedido:
       'Queremos uma casa confortável para a família inteira, com dois quartos separados, vaga para carro e boa iluminação.',
     dicaOpcional: 'Use "Pintar" para marcar o tipo de cada cômodo (Quarto, Garagem, Sala).',
-    larguraSugeridaM: 10,
-    comprimentoSugeridoM: 7.5,
     criteria: [
       { id: 'c1', label: 'Ter pelo menos 4 cômodos', type: 'min-rooms', value: 4 },
       { id: 'c2', label: 'Marcar um cômodo como Garagem', type: 'has-room-kind', roomKind: 'garagem' },
@@ -137,8 +125,6 @@ export const CLIENT_MISSIONS: ClientMission[] = [
     pedido:
       'Trabalho desenhando o dia todo! Quero um escritório iluminado com escrivaninha e uma varanda para tomar sol nas pausas.',
     dicaOpcional: 'Pinte o espaço aberto como "Varanda" com piso de deque de madeira.',
-    larguraSugeridaM: 6,
-    comprimentoSugeridoM: 4,
     criteria: [
       { id: 'c1', label: 'Fechar pelo menos 2 cômodos', type: 'min-rooms', value: 2 },
       { id: 'c2', label: 'Marcar uma área como Varanda', type: 'has-room-kind', roomKind: 'varanda' },
@@ -153,8 +139,6 @@ export const CLIENT_MISSIONS: ClientMission[] = [
     pedido:
       'Adoro cozinhar para todo mundo! Preciso de uma cozinha com ilha central, fogão, pia e uma mesa de jantar bem espaçosa.',
     dicaOpcional: 'Deixe espaço livre ao redor da ilha para circular com panelas.',
-    larguraSugeridaM: 7,
-    comprimentoSugeridoM: 5,
     criteria: [
       { id: 'c1', label: 'Fechar pelo menos 1 cômodo', type: 'min-rooms', value: 1 },
       { id: 'c2', label: 'Colocar ilha de cozinha', type: 'has-furniture', catalogIds: ['ilha-cozinha'] },
@@ -170,8 +154,6 @@ export const CLIENT_MISSIONS: ClientMission[] = [
     pedido:
       'Vamos transformar o terreno em um quintal incrível com piscina, espreguiçadeira, mesa de jardim e muito verde!',
     dicaOpcional: 'Misture piso de grama com deque de madeira para ficar super aconchegante.',
-    larguraSugeridaM: 8,
-    comprimentoSugeridoM: 6,
     criteria: [
       { id: 'c1', label: 'Área total de pelo menos 25 m²', type: 'min-area', value: 25 },
       { id: 'c2', label: 'Colocar piscina', type: 'has-furniture', catalogIds: ['piscina-retangular', 'piscina-pequena'] },
@@ -187,7 +169,7 @@ export function evaluateMission(
   project: FloorplanProject,
 ): MissionEvaluation {
   const totalArea = project.rooms.reduce((sum, r) => sum + r.areaM2, 0);
-  const windowCount = project.openings.filter((o) => o.type === 'janela').length;
+  const windowCount = project.openings.filter((o) => isWindowOpening(o.type)).length;
   const review = analyzeFloorplan(project);
   const hasWindowError = review.items.some(
     (i) => i.level === 'aviso' && i.category === 'iluminacao',

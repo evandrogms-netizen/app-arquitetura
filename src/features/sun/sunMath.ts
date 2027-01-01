@@ -1,4 +1,4 @@
-import type { Opening, Point, Wall } from '../../types/floorplan';
+import { isWindowOpening, type Opening, type Point, type Wall } from '../../types/floorplan';
 import { wallLength } from '../canvas/geometry';
 
 export interface BrazilSunState {
@@ -8,8 +8,6 @@ export interface BrazilSunState {
   direction3D: { x: number; y: number; z: number };
   /** Vetor unitário 2D na prancheta apontando para o Sol (Y para baixo = Sul) */
   sunVector2D: { x: number; y: number };
-  /** Ângulo do Sol em graus na prancheta (0° = Leste, -90° = Norte, 180° = Oeste) */
-  angle2DDeg: number;
   /** Altura do Sol acima do horizonte em graus */
   elevationDeg: number;
   /** Cor da luz solar */
@@ -28,7 +26,6 @@ export interface BrazilSunState {
 export interface LitWindowBeam {
   openingId: string;
   wallId: string;
-  startCenter: Point;
   p1: Point;
   p2: Point;
   p3: Point;
@@ -37,7 +34,8 @@ export interface LitWindowBeam {
 }
 
 export function formatSunHour(hour: number): string {
-  const clamped = Math.max(6, Math.min(18, hour));
+  const safeHour = Number.isFinite(hour) ? hour : 10;
+  const clamped = Math.max(6, Math.min(18, safeHour));
   const h = Math.floor(clamped);
   const m = Math.round((clamped - h) * 60);
   const hh = String(m === 60 ? h + 1 : h).padStart(2, '0');
@@ -57,8 +55,10 @@ export function computeBrazilSunState(
   rawHour: number,
   rawNorthAngleDeg = 0,
 ): BrazilSunState {
-  const hour = Math.max(6, Math.min(18, rawHour));
-  const northAngleDeg = ((rawNorthAngleDeg % 360) + 360) % 360;
+  const safeHour = Number.isFinite(rawHour) ? rawHour : 10;
+  const safeNorth = Number.isFinite(rawNorthAngleDeg) ? rawNorthAngleDeg : 0;
+  const hour = Math.max(6, Math.min(18, safeHour));
+  const northAngleDeg = ((safeNorth % 360) + 360) % 360;
   const t = (hour - 6) / 12; // 0 (6h) -> 0.5 (12h) -> 1 (18h)
 
   // Arco solar no plano do céu (0 -> π)
@@ -86,7 +86,6 @@ export function computeBrazilSunState(
   // Normaliza vetor horizontal 2D
   const len2D = Math.hypot(x, z) || 1;
   const sunVector2D = { x: x / len2D, y: z / len2D };
-  const angle2DDeg = (Math.atan2(sunVector2D.y, sunVector2D.x) * 180) / Math.PI;
 
   // Cores e dica conforme horário (06:00–11:29 Manhã, 11:30–13:30 Meio-dia, 13:31–18:00 Tarde)
   if (hour < 11.5) {
@@ -95,7 +94,6 @@ export function computeBrazilSunState(
       northAngleDeg,
       direction3D: { x, y, z },
       sunVector2D,
-      angle2DDeg,
       elevationDeg,
       lightColor: '#FFDCA8',
       skyColorPapel: '#EAE6DF',
@@ -112,7 +110,6 @@ export function computeBrazilSunState(
       northAngleDeg,
       direction3D: { x, y, z },
       sunVector2D,
-      angle2DDeg,
       elevationDeg,
       lightColor: '#FFF9EC',
       skyColorPapel: '#ECE7DC',
@@ -128,13 +125,12 @@ export function computeBrazilSunState(
     northAngleDeg,
     direction3D: { x, y, z },
     sunVector2D,
-    angle2DDeg,
     elevationDeg,
     lightColor: '#FFB87A',
     skyColorPapel: '#E8D9C5',
     skyColorEscuro: '#1E2D40',
     intensity: Math.max(0.85, 1.35 - (t - 0.5) * 0.75),
-    tip: 'Sol da tarde (Oeste): mais forte e quente — bom usar varanda, árvores ou brise!',
+    tip: 'Sol da tarde (Oeste): mais forte e quente — bom usar varanda, árvores ou brise (quebra-sol)!',
     periodLabel: 'Tarde',
   };
 }
@@ -160,7 +156,7 @@ export function analyzeWindowSunlight(
   const beams: LitWindowBeam[] = [];
 
   for (const op of openings) {
-    if (op.type !== 'janela') continue;
+    if (!isWindowOpening(op.type)) continue;
     const wall = walls.find((w) => w.id === op.wallId);
     if (!wall) continue;
     const len = wallLength(wall);
@@ -188,7 +184,6 @@ export function analyzeWindowSunlight(
     beams.push({
       openingId: op.id,
       wallId: wall.id,
-      startCenter: { x: cx, y: cy },
       p1,
       p2,
       p3,

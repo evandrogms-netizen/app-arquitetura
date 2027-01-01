@@ -100,4 +100,106 @@ describe('sceneMath — Conversão 2D para 3D', () => {
 
     expect(computeRoofFootprint([], [])).toBeNull();
   });
+
+  it('respeita heightCm de 220 cm para portão de garagem e porta pivotante sem sobrepor bandeira', () => {
+    const wall: Wall = {
+      id: 'w1',
+      start: { x: 0, y: 0 },
+      end: { x: 500, y: 0 },
+      thicknessCm: 15,
+      heightCm: 280,
+      color: '#2B2D2F',
+    };
+    const garage: Opening = {
+      id: 'g1',
+      wallId: 'w1',
+      type: 'portao-garagem',
+      offsetCm: 200,
+      widthCm: 280,
+      heightCm: 220,
+      swingSide: 1,
+      hingeSide: 1,
+    };
+    const pivot: Opening = {
+      id: 'p1',
+      wallId: 'w1',
+      type: 'porta-pivotante',
+      offsetCm: 420,
+      widthCm: 110,
+      heightCm: 220,
+      swingSide: 1,
+      hingeSide: 1,
+    };
+
+    const boxes = sliceWallIntoSolidBoxes(wall, [garage, pivot], 280);
+    const lintels = boxes.filter((b) => b.yBottomCm > 0);
+    expect(lintels).toHaveLength(2);
+    expect(lintels[0]).toEqual({ offsetStartCm: 60, offsetEndCm: 340, yBottomCm: 220, yTopCm: 280 });
+    expect(lintels[1]).toEqual({ offsetStartCm: 365, offsetEndCm: 475, yBottomCm: 220, yTopCm: 280 });
+  });
+
+  it('trata aberturas sobrepostas sem gerar caixas duplicadas ou invertidas', () => {
+    const wall: Wall = {
+      id: 'w1',
+      start: { x: 0, y: 0 },
+      end: { x: 400, y: 0 },
+      thicknessCm: 15,
+      heightCm: 280,
+      color: '#2B2D2F',
+    };
+    const opA: Opening = {
+      id: 'a',
+      wallId: 'w1',
+      type: 'porta',
+      offsetCm: 150,
+      widthCm: 100,
+      heightCm: 210,
+      swingSide: 1,
+      hingeSide: 1,
+    };
+    const opB: Opening = {
+      id: 'b',
+      wallId: 'w1',
+      type: 'porta',
+      offsetCm: 180,
+      widthCm: 100,
+      heightCm: 210,
+      swingSide: 1,
+      hingeSide: 1,
+    };
+
+    const boxes = sliceWallIntoSolidBoxes(wall, [opA, opB], 280);
+    for (const b of boxes) {
+      expect(b.offsetEndCm).toBeGreaterThan(b.offsetStartCm);
+    }
+    const lintels = boxes.filter((b) => b.yBottomCm === 210);
+    expect(lintels).toEqual([
+      { offsetStartCm: 100, offsetEndCm: 200, yBottomCm: 210, yTopCm: 280 },
+      { offsetStartCm: 200, offsetEndCm: 230, yBottomCm: 210, yTopCm: 280 },
+    ]);
+  });
+
+  it('centraliza projeto só com móveis sem puxar retângulo fantasma 600x400', () => {
+    const project = {
+      walls: [],
+      heightCm: 280,
+      furniture: [
+        {
+          id: 'f1',
+          catalogId: 'sofa-3',
+          name: 'Sofá',
+          x: 1200,
+          y: 900,
+          widthCm: 200,
+          depthCm: 100,
+          heightCm: 80,
+          rotationDeg: 0,
+        },
+      ],
+    };
+    expect(getProjectCenterCm(project)).toEqual({ x: 1200, y: 900 });
+    const sphere = computeProjectBoundingSphere(project);
+    expect(sphere.widthM).toBeCloseTo(2, 2);
+    expect(sphere.depthM).toBeCloseTo(2, 2);
+  });
 });

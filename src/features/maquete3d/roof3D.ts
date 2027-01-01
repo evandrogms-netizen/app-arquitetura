@@ -15,6 +15,7 @@ function buildGableRoof(
   w: number,
   d: number,
   ridgeH: number,
+  overhangM: number,
   roofMat: THREE.Material,
   gableMat: THREE.Material,
 ): THREE.Group {
@@ -38,7 +39,8 @@ function buildGableRoof(
   backSlope.receiveShadow = true;
   g.add(backSlope);
 
-  // Empenas triangulares nas laterais
+  // Empenas triangulares apoiadas nas paredes da casa (recuadas pelo beiral)
+  const gableX = Math.max(0.21, halfW - overhangM);
   const tri = new THREE.Shape();
   tri.moveTo(-halfD, 0);
   tri.lineTo(halfD, 0);
@@ -48,12 +50,12 @@ function buildGableRoof(
 
   const leftGable = new THREE.Mesh(triGeo, gableMat);
   leftGable.rotation.y = Math.PI / 2;
-  leftGable.position.set(-halfW + 0.04, 0, 0);
+  leftGable.position.set(-gableX, 0, 0);
   g.add(leftGable);
 
-  const rightGable = new THREE.Mesh(triGeo.clone(), gableMat);
+  const rightGable = new THREE.Mesh(triGeo, gableMat);
   rightGable.rotation.y = -Math.PI / 2;
-  rightGable.position.set(halfW - 0.04, 0, 0);
+  rightGable.position.set(gableX, 0, 0);
   g.add(rightGable);
 
   return g;
@@ -69,12 +71,18 @@ export function buildRoofMesh(
   const roof = project.roof;
   if (!roof || !roof.visible || roof.style === 'nenhum') return null;
 
-  const overhang = roof.style === 'colonial' ? 70 : roof.style === 'laje-plana' || roof.style === 'telhado-verde' ? 15 : 40;
+  const overhang =
+    roof.style === 'colonial'
+      ? 70
+      : roof.style === 'laje-plana' || roof.style === 'telhado-verde'
+        ? 15
+        : 40;
   const footprint = computeRoofFootprint(project.walls, project.rooms, overhang);
   if (!footprint) return null;
 
   const w = cmToMeters(footprint.widthCm);
   const d = cmToMeters(footprint.depthCm);
+  const overhangM = cmToMeters(overhang);
   const baseY = cmToMeters(project.heightCm || 280);
   const pos = toWorld3D(footprint.centerCm, centerCm);
 
@@ -82,22 +90,29 @@ export function buildRoofMesh(
   group.position.set(pos.x, baseY, pos.z);
 
   const roofMat = makeRoofMaterial(roof.color, roof.style);
-  const gableMat = new THREE.MeshStandardMaterial({ color: '#EAE5DC', roughness: 0.85, side: THREE.DoubleSide });
-  const fasciaMat = new THREE.MeshStandardMaterial({ color: '#6E5A49', roughness: 0.8 });
 
   switch (roof.style) {
     case 'duas-aguas':
     case 'colonial': {
+      const gableMat = new THREE.MeshStandardMaterial({
+        color: '#EAE5DC',
+        roughness: 0.85,
+        side: THREE.DoubleSide,
+      });
       const ridgeH = Math.max(1.1, Math.min(2.4, d * 0.28));
-      group.add(buildGableRoof(w, d, ridgeH, roofMat, gableMat));
+      group.add(buildGableRoof(w, d, ridgeH, overhangM, roofMat, gableMat));
       break;
     }
 
     case 'quatro-aguas': {
+      const maxDim = Math.max(w, d);
       const ridgeH = Math.max(1.0, Math.min(2.2, Math.min(w, d) * 0.3));
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.62, ridgeH, 4), roofMat);
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(maxDim * Math.SQRT1_2, ridgeH, 4),
+        roofMat,
+      );
       cone.rotation.y = Math.PI / 4;
-      cone.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d));
+      cone.scale.set(w / maxDim, 1, d / maxDim);
       cone.position.y = ridgeH / 2;
       cone.castShadow = true;
       cone.receiveShadow = true;
@@ -127,6 +142,15 @@ export function buildRoofMesh(
       slab.receiveShadow = true;
       group.add(slab);
 
+      const parapetMat =
+        roof.style === 'telhado-verde'
+          ? new THREE.MeshStandardMaterial({ color: '#6E5A49', roughness: 0.8 })
+          : new THREE.MeshStandardMaterial({
+              color: '#EAE5DC',
+              roughness: 0.85,
+              side: THREE.DoubleSide,
+            });
+
       // Platibanda baixa ao redor
       const pH = 0.42;
       const t = 0.16;
@@ -137,7 +161,7 @@ export function buildRoofMesh(
         [t, d, w / 2 - t / 2, 0],
       ];
       for (const [pw, pd, px, pz] of wallsDef) {
-        const p = new THREE.Mesh(new THREE.BoxGeometry(pw, pH, pd), roof.style === 'telhado-verde' ? fasciaMat : gableMat);
+        const p = new THREE.Mesh(new THREE.BoxGeometry(pw, pH, pd), parapetMat);
         p.position.set(px, pH / 2, pz);
         p.castShadow = true;
         group.add(p);

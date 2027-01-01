@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CloudUpload, Download, FileText, Film, Share2, X } from 'lucide-react';
 import type { FloorplanProject } from '../../types/floorplan';
@@ -32,7 +32,6 @@ export function PrintSheetModal({
 }: PrintSheetModalProps) {
   const uploadSheet = useDriveSyncStore((s) => s.uploadSheet);
   const [style, setStyle] = useState<SheetStyle>('papel');
-  const [previewUrl, setPreviewUrl] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
@@ -44,11 +43,15 @@ export function PrintSheetModal({
     objectUrl: string;
   } | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setStatusMsg('');
+  const previewUrl = useMemo(() => {
+    if (!open) return '';
     const canvas = renderPrintSheetCanvas(project, authorName, style);
-    setPreviewUrl(canvas.toDataURL('image/png'));
+    try {
+      return canvas.toDataURL('image/png');
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }, [open, project, authorName, style]);
 
   useEffect(() => {
@@ -59,19 +62,59 @@ export function PrintSheetModal({
     };
   }, [gifResult]);
 
-  const handlePng = () => {
-    downloadPrintSheetPng(project, authorName, style);
-    setStatusMsg('Imagem baixada com sucesso.');
+  const handleClose = useCallback(() => {
+    setGifResult(null);
+    setStatusMsg('');
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, handleClose]);
+
+  const handleStyleChange = (nextStyle: SheetStyle) => {
+    if (nextStyle === style) return;
+    setStyle(nextStyle);
+    setGifResult(null);
+    setStatusMsg('');
+  };
+
+  const handlePng = async () => {
+    setBusy(true);
+    setStatusMsg('');
+    try {
+      const outcome = await downloadPrintSheetPng(project, authorName, style);
+      setStatusMsg(
+        outcome === 'shared'
+          ? 'Imagem pronta para salvar ou enviar.'
+          : 'Imagem baixada com sucesso.',
+      );
+    } catch {
+      setStatusMsg('Não foi possível baixar a imagem agora.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handlePdf = async () => {
     setBusy(true);
     setStatusMsg('');
     try {
-      await downloadPrintSheetPdf(project, authorName, style);
-      setStatusMsg('PDF A4 pronto para imprimir.');
+      const outcome = await downloadPrintSheetPdf(project, authorName, style);
+      setStatusMsg(
+        outcome === 'shared'
+          ? 'Folha A4 pronta para salvar ou imprimir.'
+          : 'Folha A4 pronta para imprimir.',
+      );
     } catch {
-      setStatusMsg('Não foi possível gerar o PDF agora.');
+      setStatusMsg('Não foi possível gerar a folha A4 agora.');
     } finally {
       setBusy(false);
     }
@@ -117,9 +160,6 @@ export function PrintSheetModal({
     setGifProgress(0);
     setStatusMsg('');
     try {
-      if (gifResult?.objectUrl) {
-        URL.revokeObjectURL(gifResult.objectUrl);
-      }
       const result = await generateConstructionTimelapseGif(
         project,
         authorName,
@@ -135,6 +175,28 @@ export function PrintSheetModal({
     }
   };
 
+  const handleDownloadGif = async () => {
+    if (!gifResult) return;
+    setBusy(true);
+    setStatusMsg('');
+    try {
+      const outcome = await downloadGifBlob(
+        gifResult.blob,
+        gifResult.fileName,
+        project.nome,
+      );
+      setStatusMsg(
+        outcome === 'shared'
+          ? 'Animação pronta para salvar ou enviar.'
+          : 'Animação baixada com sucesso.',
+      );
+    } catch {
+      setStatusMsg('Não foi possível baixar a animação agora.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleShareGif = async () => {
     if (!gifResult) return;
     setBusy(true);
@@ -147,7 +209,7 @@ export function PrintSheetModal({
       setStatusMsg(
         outcome === 'shared'
           ? 'Animação enviada para compartilhar.'
-          : 'GIF baixado para mandar à família!',
+          : 'Animação baixada para mandar à família!',
       );
     } catch {
       // Usuário pode ter cancelado.
@@ -166,7 +228,10 @@ export function PrintSheetModal({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 flex items-end justify-center p-3 sm:items-center"
-          style={{ backgroundColor: 'rgba(19, 41, 61, 0.5)' }}
+          style={{
+            backgroundColor: 'rgba(19, 41, 61, 0.5)',
+            paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
+          }}
           role="dialog"
           aria-modal="true"
           aria-labelledby="titulo-modal-prancha"
@@ -178,6 +243,9 @@ export function PrintSheetModal({
             exit={{ opacity: 0, y: 16, scale: 0.98 }}
             transition={{ duration: 0.2 }}
             className="card-papel flex max-h-[92dvh] w-full max-w-md flex-col overflow-y-auto rounded-3xl p-4"
+            style={{
+              paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
+            }}
           >
             <div className="mb-3 flex items-center justify-between gap-2">
               <div>
@@ -190,7 +258,7 @@ export function PrintSheetModal({
               </div>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 aria-label="Fechar prancha pronta"
                 className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
                 style={{ color: 'var(--texto-suave)' }}
@@ -207,8 +275,8 @@ export function PrintSheetModal({
               <button
                 type="button"
                 id="estilo-prancha-papel"
-                onClick={() => setStyle('papel')}
-                className="rounded-xl py-2 text-xs font-bold transition active:scale-95"
+                onClick={() => handleStyleChange('papel')}
+                className="min-h-[44px] rounded-xl py-2 text-xs font-bold transition active:scale-95"
                 style={{
                   backgroundColor: style === 'papel' ? 'var(--primaria)' : 'transparent',
                   color: style === 'papel' ? 'var(--primaria-texto)' : 'var(--texto-suave)',
@@ -219,8 +287,8 @@ export function PrintSheetModal({
               <button
                 type="button"
                 id="estilo-prancha-blueprint"
-                onClick={() => setStyle('blueprint')}
-                className="rounded-xl py-2 text-xs font-bold transition active:scale-95"
+                onClick={() => handleStyleChange('blueprint')}
+                className="min-h-[44px] rounded-xl py-2 text-xs font-bold transition active:scale-95"
                 style={{
                   backgroundColor: style === 'blueprint' ? 'var(--primaria)' : 'transparent',
                   color: style === 'blueprint' ? 'var(--primaria-texto)' : 'var(--texto-suave)',
@@ -230,7 +298,7 @@ export function PrintSheetModal({
               </button>
             </div>
 
-            {/* Prévia da prancha ou do GIF pronto */}
+            {/* Prévia da prancha ou da animação pronta */}
             <div
               className="mb-3 overflow-hidden rounded-2xl border"
               style={{ borderColor: 'var(--borda-forte)', backgroundColor: 'var(--bg-app)' }}
@@ -268,23 +336,24 @@ export function PrintSheetModal({
                   <button
                     id="botao-baixar-gif"
                     type="button"
-                    onClick={() => downloadGifBlob(gifResult.blob, gifResult.fileName)}
+                    onClick={() => void handleDownloadGif()}
+                    disabled={busy || gifBusy}
                     className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl px-3 py-2.5 text-xs font-bold transition active:scale-[0.98]"
                     style={{ backgroundColor: 'var(--terracota)', color: '#FFFFFF' }}
                   >
                     <Download className="h-4 w-4" aria-hidden="true" />
-                    <span>Baixar GIF</span>
+                    <span>Baixar animação</span>
                   </button>
                   <button
                     id="botao-compartilhar-gif"
                     type="button"
                     onClick={() => void handleShareGif()}
-                    disabled={busy}
+                    disabled={busy || gifBusy}
                     className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl px-3 py-2.5 text-xs font-bold transition active:scale-[0.98]"
                     style={{ backgroundColor: 'var(--musgo)', color: '#FFFFFF' }}
                   >
                     <Share2 className="h-4 w-4" aria-hidden="true" />
-                    <span>Compartilhar GIF</span>
+                    <span>Compartilhar animação</span>
                   </button>
                 </div>
               ) : null}
@@ -306,15 +375,15 @@ export function PrintSheetModal({
                   {gifBusy
                     ? `Montando animação... ${gifProgress}%`
                     : gifResult
-                      ? 'Gerar GIF novamente'
-                      : 'Criar GIF da Construção'}
+                      ? 'Criar animação de novo'
+                      : 'Criar animação da obra'}
                 </span>
               </button>
 
               <button
                 id="botao-baixar-png"
                 type="button"
-                onClick={handlePng}
+                onClick={() => void handlePng()}
                 disabled={busy || gifBusy}
                 className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold transition active:scale-[0.98]"
                 style={{
@@ -323,7 +392,7 @@ export function PrintSheetModal({
                 }}
               >
                 <Download className="h-4 w-4" aria-hidden="true" />
-                <span>Baixar Imagem (PNG)</span>
+                <span>Baixar imagem</span>
               </button>
 
               <button
@@ -355,8 +424,8 @@ export function PrintSheetModal({
                     color: 'var(--texto)',
                   }}
                 >
-                  <FileText className="h-4 w-4" style={{ color: 'var(--terracota)' }} aria-hidden="true" />
-                  <span>{busy ? 'Gerando...' : 'Baixar PDF (A4)'}</span>
+                  <FileText className="h-4 w-4 shrink-0" style={{ color: 'var(--terracota)' }} aria-hidden="true" />
+                  <span>{busy ? 'Gerando...' : 'Baixar folha A4 para imprimir'}</span>
                 </button>
 
                 <button
@@ -371,7 +440,7 @@ export function PrintSheetModal({
                     color: 'var(--musgo)',
                   }}
                 >
-                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Compartilhar</span>
                 </button>
               </div>

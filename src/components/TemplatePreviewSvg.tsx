@@ -1,4 +1,4 @@
-import { FLOOR_MATERIAL_INFO, type FloorplanProject } from '../types/floorplan';
+import { getFloorMaterialInfo, type FloorplanProject } from '../types/floorplan';
 import { getFloorplanBounds } from '../features/canvas/geometry';
 
 interface TemplatePreviewSvgProps {
@@ -26,7 +26,7 @@ export function TemplatePreviewSvg({ project, tema }: TemplatePreviewSvgProps) {
     >
       {/* Cômodos com piso */}
       {project.rooms.map((room) => {
-        const mat = FLOOR_MATERIAL_INFO[room.floorMaterial];
+        const mat = getFloorMaterialInfo(room.floorMaterial);
         const pts = room.polygon.map((p) => `${p.x},${p.y}`).join(' ');
         return (
           <polygon

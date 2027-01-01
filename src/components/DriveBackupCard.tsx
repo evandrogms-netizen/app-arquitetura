@@ -91,7 +91,7 @@ export function DriveBackupCard() {
 
         <div className="min-w-0 flex-1">
           <h2 id="titulo-backup-drive" className="text-sm font-bold leading-snug">
-            Backup no Google Drive
+            Cópia no Google Drive
           </h2>
           <p className="mt-0.5 text-xs leading-relaxed" style={{ color: 'var(--texto-suave)' }}>
             Guarde tudo automaticamente na pasta <strong>“TraçoLab - Plantas”</strong> sem encher a memória do celular.
@@ -110,7 +110,7 @@ export function DriveBackupCard() {
               color: 'var(--texto-suave)',
             }}
           >
-            Suas plantas já ficam guardadas com segurança neste celular. O backup automático no Google Drive estará disponível assim que você colar o link da pasta da família.
+            Suas plantas já ficam guardadas com segurança neste celular. A cópia automática no Google Drive estará disponível assim que você colar o endereço da pasta da família.
           </div>
 
           <button
@@ -125,7 +125,7 @@ export function DriveBackupCard() {
             }}
           >
             <Cloud className="h-4 w-4" aria-hidden="true" />
-            <span>{showForm ? 'Fechar formulário' : 'Ativar com link da família'}</span>
+            <span>{showForm ? 'Fechar formulário' : 'Ativar com endereço da família'}</span>
           </button>
 
           {showForm && (
@@ -139,7 +139,7 @@ export function DriveBackupCard() {
             >
               <div>
                 <label htmlFor="drive-link" className="text-[11px] font-bold">
-                  Link da pasta no Google Drive
+                  Endereço da pasta no Google Drive
                 </label>
                 <input
                   id="drive-link"
@@ -192,7 +192,7 @@ export function DriveBackupCard() {
                   color: '#FFFFFF',
                 }}
               >
-                {isBusy ? 'Testando conexão...' : 'Salvar e ligar backup'}
+                {isBusy ? 'Testando conexão...' : 'Salvar e ligar cópia'}
               </button>
             </form>
           )}

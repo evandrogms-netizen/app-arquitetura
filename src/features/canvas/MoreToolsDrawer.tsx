@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   CheckSquare,
   FileImage,
@@ -48,6 +49,17 @@ export function MoreToolsDrawer({
   onRename,
   onNewSheet,
 }: MoreToolsDrawerProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   return (
     <AnimatePresence>
       {open && (
@@ -83,7 +95,7 @@ export function MoreToolsDrawer({
                 type="button"
                 onClick={onClose}
                 aria-label="Fechar mais opções"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-xl"
                 style={{ color: 'var(--texto-suave)' }}
               >
                 <X className="h-5 w-5" aria-hidden="true" />

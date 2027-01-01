@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ArrowLeftRight,
   Copy,
@@ -16,6 +16,7 @@ import {
   OPENING_TYPE_LABELS,
   ROOM_KIND_LABELS,
   WALL_COLOR_SWATCHES,
+  isWindowOpening,
   type FloorMaterial,
   type FurnitureItem,
   type Opening,
@@ -46,6 +47,14 @@ export function OpeningContextBar({
   onDelete,
   onClose,
 }: OpeningBarProps) {
+  const canFlip = !(
+    isWindowOpening(opening.type) ||
+    opening.type === 'vao-aberto' ||
+    opening.type === 'porta-correr' ||
+    opening.type === 'portao-correr' ||
+    opening.type === 'portao-garagem'
+  );
+
   return (
     <div
       role="region"
@@ -75,17 +84,19 @@ export function OpeningContextBar({
         </button>
       </div>
 
-      <div className="grid grid-cols-5 gap-1.5">
-        <button
-          type="button"
-          id="acao-inverter-abertura"
-          onClick={onFlip}
-          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
-          style={{ borderColor: 'var(--borda)', backgroundColor: 'var(--bg-app)' }}
-        >
-          <ArrowLeftRight className="h-4 w-4" style={{ color: 'var(--primaria)' }} aria-hidden="true" />
-          <span>Inverter</span>
-        </button>
+      <div className={canFlip ? 'grid grid-cols-5 gap-1.5' : 'grid grid-cols-4 gap-1.5'}>
+        {canFlip && (
+          <button
+            type="button"
+            id="acao-inverter-abertura"
+            onClick={onFlip}
+            className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
+            style={{ borderColor: 'var(--borda)', backgroundColor: 'var(--bg-app)' }}
+          >
+            <ArrowLeftRight className="h-4 w-4" style={{ color: 'var(--primaria)' }} aria-hidden="true" />
+            <span>Inverter</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -153,6 +164,22 @@ export function RoomContextBar({
   onClose,
 }: RoomBarProps) {
   const [tab, setTab] = useState<'ambiente' | 'piso' | 'paredes'>('ambiente');
+  const [nameDraft, setNameDraft] = useState<{
+    roomId: string;
+    baseName: string;
+    value: string;
+  }>({ roomId: room.id, baseName: room.name, value: room.name });
+
+  const currentDraft =
+    nameDraft.roomId === room.id && nameDraft.baseName === room.name
+      ? nameDraft.value
+      : room.name;
+
+  const commitName = (val: string) => {
+    if (val !== room.name) {
+      onUpdate({ name: val });
+    }
+  };
 
   return (
     <div
@@ -162,7 +189,7 @@ export function RoomContextBar({
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <div
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border px-2.5"
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border pl-2.5 pr-0.5"
           style={{
             backgroundColor: 'var(--bg-app)',
             borderColor: 'var(--borda)',
@@ -175,22 +202,38 @@ export function RoomContextBar({
           <input
             id="nome-comodo"
             type="text"
-            value={room.name}
+            value={currentDraft}
             maxLength={24}
             placeholder="Nome do cômodo"
-            onChange={(e) => onUpdate({ name: e.target.value })}
-            className="w-full bg-transparent py-1.5 text-xs font-bold outline-none"
+            onChange={(e) =>
+              setNameDraft({
+                roomId: room.id,
+                baseName: room.name,
+                value: e.target.value,
+              })
+            }
+            onBlur={() => commitName(currentDraft)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+            className="min-h-[44px] w-full bg-transparent py-1.5 text-xs font-bold outline-none"
             style={{
               color: 'var(--texto)',
-              minBlockSize: '38px',
             }}
           />
-          {room.name && (
+          {currentDraft && (
             <button
               type="button"
-              onClick={() => onUpdate({ name: '' })}
+              onClick={() => {
+                setNameDraft({ roomId: room.id, baseName: '', value: '' });
+                if (room.name !== '') {
+                  onUpdate({ name: '' });
+                }
+              }}
               aria-label="Limpar nome do cômodo"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg"
               style={{ color: 'var(--texto-suave)' }}
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -207,7 +250,7 @@ export function RoomContextBar({
           type="button"
           onClick={onClose}
           aria-label="Fechar controles do cômodo"
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
           style={{ color: 'var(--texto-suave)' }}
         >
           <X className="h-4 w-4" aria-hidden="true" />
@@ -237,7 +280,7 @@ export function RoomContextBar({
               role="tab"
               aria-selected={active}
               onClick={() => setTab(t.id)}
-              className="min-h-[38px] rounded-lg px-2 text-xs font-bold transition active:scale-95"
+              className="min-h-[44px] rounded-lg px-2 text-xs font-bold transition active:scale-95"
               style={{
                 backgroundColor: active ? 'var(--primaria)' : 'transparent',
                 color: active ? 'var(--primaria-texto)' : 'var(--texto-suave)',
@@ -258,7 +301,7 @@ export function RoomContextBar({
                 key={kind}
                 type="button"
                 onClick={() => onUpdate({ kind })}
-                className="min-h-[36px] rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition active:scale-95"
+                className="min-h-[44px] rounded-xl border px-3 py-1.5 text-[11px] font-semibold transition active:scale-95"
                 style={{
                   backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
                   borderColor: active ? 'var(--primaria)' : 'var(--borda)',
@@ -367,7 +410,7 @@ export function WallContextBar({ wall, onDelete, onClose }: WallBarProps) {
         <button
           type="button"
           onClick={onDelete}
-          className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold active:scale-95"
+          className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold active:scale-95"
           style={{
             backgroundColor: 'var(--terracota-suave)',
             color: 'var(--terracota)',
@@ -407,11 +450,8 @@ export function FurnitureContextBar({
   onDelete,
   onClose,
 }: FurnitureBarProps) {
-  const [showColors, setShowColors] = useState(false);
-
-  useEffect(() => {
-    setShowColors(false);
-  }, [item.id]);
+  const [colorMenuForId, setColorMenuForId] = useState<string | null>(null);
+  const showColors = colorMenuForId === item.id;
 
   return (
     <div
@@ -453,7 +493,7 @@ export function FurnitureContextBar({
                 aria-label={`Cor ${sw.label}`}
                 title={sw.label}
                 onClick={() => onChangeColor(sw.hex)}
-                className="flex h-10 items-center justify-center rounded-xl border-2 transition active:scale-95"
+                className="flex min-h-[44px] items-center justify-center rounded-xl border-2 transition active:scale-95"
                 style={{
                   borderColor: active ? 'var(--terracota)' : 'var(--borda)',
                   backgroundColor: 'var(--bg-superficie)',
@@ -485,7 +525,7 @@ export function FurnitureContextBar({
         <button
           type="button"
           id="acao-cor-movel"
-          onClick={() => setShowColors((prev) => !prev)}
+          onClick={() => setColorMenuForId((prev) => (prev === item.id ? null : item.id))}
           aria-expanded={showColors}
           className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-bold active:scale-95"
           style={{

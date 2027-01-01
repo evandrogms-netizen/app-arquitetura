@@ -18,9 +18,12 @@ export function FurniturePreviewSvg({ item }: Props) {
     item.shape === 'bush' ||
     item.shape === 'chair' ||
     item.shape === 'pool-round' ||
+    (item.shape === 'game-table' && item.variant === 'trampoline') ||
     (item.shape === 'rug' && item.variant === 'round') ||
     (item.shape === 'fountain' && (item.variant === 'umbrella' || item.variant === 'fountain')) ||
     (item.shape === 'roof-detail' && (item.variant === 'tank' || item.variant === 'dish'));
+
+  const isTrampoline = item.shape === 'game-table' && item.variant === 'trampoline';
 
   return (
     <svg viewBox="0 0 48 40" className="h-9 w-11 shrink-0" aria-hidden="true">
@@ -43,13 +46,18 @@ export function FurniturePreviewSvg({ item }: Props) {
           {item.shape === 'pool-round' && (
             <circle cx={24} cy={20} r={Math.max(4, r - 3)} fill="#76C9E8" stroke="#FFFFFF" strokeWidth={1} opacity={0.85} />
           )}
+          {isTrampoline && (
+            <circle cx={24} cy={20} r={Math.max(4, r - 3.5)} fill="#2E353B" stroke="#FFFFFF" strokeWidth={0.9} strokeDasharray="2.5 2" />
+          )}
           {item.shape === 'tree' && item.variant === 'palm' && (
             <>
               <line x1={24 - r * 0.7} y1={20} x2={24 + r * 0.7} y2={20} stroke="currentColor" strokeWidth={1.1} opacity={0.5} />
               <line x1={24} y1={20 - r * 0.7} x2={24} y2={20 + r * 0.7} stroke="currentColor" strokeWidth={1.1} opacity={0.5} />
             </>
           )}
-          {item.shape !== 'pool-round' && <circle cx={24} cy={20} r={2.4} fill="currentColor" opacity={0.45} />}
+          {item.shape !== 'pool-round' && !isTrampoline && (
+            <circle cx={24} cy={20} r={2.4} fill="currentColor" opacity={0.45} />
+          )}
         </>
       ) : (
         <>
@@ -61,7 +69,7 @@ export function FurniturePreviewSvg({ item }: Props) {
             rx={
               item.shape === 'car' || item.shape === 'boat'
                 ? 6
-                : item.shape === 'pool' || item.shape === 'moto'
+                : item.shape === 'pool' || item.shape === 'moto' || item.shape === 'bath-rug'
                   ? 4
                   : 2.5
             }
@@ -118,7 +126,7 @@ export function FurniturePreviewSvg({ item }: Props) {
               <line x1={x} y1={y + h / 2} x2={x + w} y2={y + h / 2} stroke="#FFFFFF" strokeWidth={0.9} opacity={0.7} />
             </>
           )}
-          {item.shape === 'rug' && (
+          {(item.shape === 'rug' || item.shape === 'bath-rug') && (
             <rect x={x + 3} y={y + 3} width={Math.max(4, w - 6)} height={Math.max(4, h - 6)} rx={1.5} fill="none" stroke="#FFFFFF" strokeWidth={1} opacity={0.75} />
           )}
           {item.shape === 'game-table' && (

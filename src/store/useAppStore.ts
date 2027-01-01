@@ -5,6 +5,8 @@ import {
   listarProjetosLocais,
   removerProjetoLocal,
 } from '../db/localDb';
+import { removePendingProject } from '../services/driveBridge';
+import { useFloorplanStore } from './useFloorplanStore';
 
 const CHAVE_TEMA = 'tracolab-tema';
 const CHAVE_APELIDO = 'tracolab-apelido';
@@ -110,7 +112,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   excluirProjeto: async (id) => {
     try {
+      removePendingProject(id);
       await removerProjetoLocal(id);
+      if (useFloorplanStore.getState().projectId === id) {
+        useFloorplanStore.getState().createNewProject('Minha prancheta');
+      }
       const projetos = await listarProjetosLocais();
       set({ projetos });
     } catch {

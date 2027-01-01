@@ -19,6 +19,7 @@ import {
   saveLocalDriveBridgeConfig,
 } from '../services/driveBridge';
 import { useAppStore } from './useAppStore';
+import { useFloorplanStore } from './useFloorplanStore';
 
 export type DriveSyncStatus =
   | 'desconectado'
@@ -54,6 +55,10 @@ function isOnline(): boolean {
 let debounceTimer: number | null = null;
 let latestPendingProject: FloorplanProject | null = null;
 let listenersInitialized = false;
+let syncInFlight = false;
+let flushInFlight = false;
+let flushPromise: Promise<void> | null = null;
+let flushRequestedAgain = false;
 
 interface DriveSyncState {
   status: DriveSyncStatus;
@@ -62,7 +67,6 @@ interface DriveSyncState {
   pendingCount: number;
   message: string;
 
-  isConnected: () => boolean;
   initListenersAndSync: () => void;
   saveConfig: (url: string, key: string) => Promise<{ ok: boolean; message: string }>;
   disconnect: () => void;
@@ -84,8 +88,6 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
   lastSyncedAt: readLastSync(),
   pendingCount: readPendingProjectQueue().length,
   message: '',
-
-  isConnected: () => Boolean(getDriveBridgeConfig()),
 
   initListenersAndSync: () => {
     const config = getDriveBridgeConfig();
@@ -146,10 +148,10 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
     const url = rawUrl.trim();
     const key = rawKey.trim();
     if (!url || !key) {
-      return { ok: false, message: 'Preencha o link e o código da família.' };
+      return { ok: false, message: 'Preencha o endereço e o código da família.' };
     }
     if (!url.startsWith('https://')) {
-      return { ok: false, message: 'O link precisa começar com https://' };
+      return { ok: false, message: 'O endereço precisa começar com https://' };
     }
     if (!isOnline()) {
       return { ok: false, message: 'Conecte à internet para testar a pasta.' };
@@ -180,11 +182,11 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
     } catch {
       set({
         status: getDriveBridgeConfig() ? 'erro' : 'nao_configurado',
-        message: 'Não foi possível alcançar essa pasta agora. Confira o link.',
+        message: 'Não foi possível alcançar essa pasta agora. Confira o endereço.',
       });
       return {
         ok: false,
-        message: 'Não foi possível alcançar essa pasta agora. Confira o link.',
+        message: 'Não foi possível alcançar essa pasta agora. Confira o endereço.',
       };
     }
   },
@@ -202,50 +204,97 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
       status: envStillActive ? 'sincronizado' : 'nao_configurado',
       message: envStillActive
         ? 'Voltamos a usar a configuração automática do app.'
-        : 'Backup pausado. Suas plantas continuam salvas neste celular.',
+        : 'Cópia no Drive pausada. Suas plantas continuam salvas neste celular.',
     });
   },
 
   flushPendingQueue: async () => {
+    if (flushInFlight && flushPromise) {
+      flushRequestedAgain = true;
+      return flushPromise;
+    }
+
     const config = getDriveBridgeConfig();
     if (!config) return;
-    const queue = readPendingProjectQueue();
-    if (queue.length === 0) return;
+    const initialQueue = readPendingProjectQueue();
+    if (initialQueue.length === 0) return;
     if (!isOnline()) {
-      set({ status: 'offline', pendingCount: queue.length });
+      set({ status: 'offline', pendingCount: initialQueue.length });
       return;
     }
 
-    set({ status: 'sincronizando' });
-    for (const proj of queue) {
+    flushInFlight = true;
+    flushPromise = (async () => {
       try {
-        const saved = await saveBridgeProject(config, proj);
-        removePendingProject(proj.id);
-        await salvarProjetoLocal({
-          ...proj,
-          driveFileId: saved.driveFileId,
-          lastSyncedAt: saved.syncedAt,
-        });
-        writeLastSync(saved.syncedAt);
-        set({ lastSyncedAt: saved.syncedAt });
-      } catch {
-        // Mantém na fila para enviar quando a conexão estabilizar
-        set({
-          status: isOnline() ? 'erro' : 'offline',
-          pendingCount: readPendingProjectQueue().length,
-        });
-        return;
-      }
-    }
+        set({ status: 'sincronizando' });
+        let hadError = false;
 
-    set({
-      status: 'sincronizado',
-      pendingCount: 0,
-      message: 'Tudo guardado no Google Drive.',
-    });
+        do {
+          flushRequestedAgain = false;
+          const queue = readPendingProjectQueue();
+          if (queue.length === 0) break;
+          if (!isOnline()) {
+            set({ status: 'offline', pendingCount: queue.length });
+            return;
+          }
+
+          for (const proj of queue) {
+            try {
+              const saved = await saveBridgeProject(config, proj);
+              const latestQueued = readPendingProjectQueue().find(
+                (p) => p.id === proj.id,
+              );
+              const projTime = Date.parse(proj.atualizadoEm) || 0;
+              const queuedTime = latestQueued
+                ? Date.parse(latestQueued.atualizadoEm) || 0
+                : 0;
+
+              if (latestQueued && queuedTime > projTime) {
+                flushRequestedAgain = true;
+                continue;
+              }
+
+              removePendingProject(proj.id);
+              const updatedProj: FloorplanProject = {
+                ...proj,
+                driveFileId: saved.driveFileId,
+                lastSyncedAt: saved.syncedAt,
+              };
+              await salvarProjetoLocal(updatedProj);
+              useFloorplanStore.getState().applyRemoteProjectIfActive(updatedProj);
+              writeLastSync(saved.syncedAt);
+              set({ lastSyncedAt: saved.syncedAt });
+            } catch {
+              hadError = true;
+              set({
+                status: isOnline() ? 'erro' : 'offline',
+                pendingCount: readPendingProjectQueue().length,
+              });
+              break;
+            }
+          }
+        } while (!hadError && flushRequestedAgain && isOnline());
+
+        if (!hadError) {
+          const remaining = readPendingProjectQueue().length;
+          set({
+            status: 'sincronizado',
+            pendingCount: remaining,
+            message: 'Tudo guardado no Google Drive.',
+          });
+        }
+      } finally {
+        flushInFlight = false;
+        flushPromise = null;
+      }
+    })();
+
+    return flushPromise;
   },
 
   syncNow: async () => {
+    if (syncInFlight) return false;
+
     const config = getDriveBridgeConfig();
     if (!config) {
       set({ status: 'nao_configurado', configSource: null });
@@ -262,6 +311,7 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
       return false;
     }
 
+    syncInFlight = true;
     set({ status: 'sincronizando', configSource: config.source, message: '' });
 
     try {
@@ -278,16 +328,27 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
 
       for (const proj of toSaveLocal) {
         await salvarProjetoLocal(proj);
+        useFloorplanStore.getState().applyRemoteProjectIfActive(proj);
       }
 
       for (const proj of toUpload) {
         const res = await saveBridgeProject(config, proj);
+        const latestQueued = readPendingProjectQueue().find((p) => p.id === proj.id);
+        const projTime = Date.parse(proj.atualizadoEm) || 0;
+        const queuedTime = latestQueued
+          ? Date.parse(latestQueued.atualizadoEm) || 0
+          : 0;
+        if (latestQueued && queuedTime > projTime) {
+          continue;
+        }
         removePendingProject(proj.id);
-        await salvarProjetoLocal({
+        const syncedProj: FloorplanProject = {
           ...proj,
           driveFileId: res.driveFileId,
           lastSyncedAt: res.syncedAt,
-        });
+        };
+        await salvarProjetoLocal(syncedProj);
+        useFloorplanStore.getState().applyRemoteProjectIfActive(syncedProj);
       }
 
       const syncedIso = new Date().toISOString();
@@ -310,6 +371,8 @@ export const useDriveSyncStore = create<DriveSyncState>((set, get) => ({
           : 'Salvo no celular (envia quando tiver internet).',
       });
       return false;
+    } finally {
+      syncInFlight = false;
     }
   },
 

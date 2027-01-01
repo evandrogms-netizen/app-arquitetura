@@ -1,6 +1,10 @@
-import { Circle, Group, Line, Rect } from 'react-konva';
+import 'konva/lib/shapes/Circle';
+import 'konva/lib/shapes/Line';
+import 'konva/lib/shapes/Rect';
+import { Circle, Group, Line, Rect } from 'react-konva/es/ReactKonvaCore';
 import type { FurnitureItem } from '../../types/floorplan';
 import { findCatalogItem, type FurnitureShapeKind } from '../../data/furnitureCatalog';
+import { snapValue } from './geometry';
 
 interface FurnitureShapeProps {
   item: FurnitureItem;
@@ -152,7 +156,7 @@ function renderSymbol(
           <Rect x={-hw + 2} y={-hd} width={w - 4} height={18} cornerRadius={4} fill={fill} stroke={stroke} strokeWidth={2} />
           {/* Assento */}
           <Circle x={0} y={hd - 22} radius={Math.min(hw - 2, 20)} fill={fill} stroke={stroke} strokeWidth={2.2} />
-          <Circle x={0} y={hd - 22} radius={Math.min(hw - 8, 12)} fill="none" stroke={stroke} strokeWidth={1.3} opacity={0.6} />
+          <Circle x={0} y={hd - 22} radius={Math.min(hw - 8, 12)} stroke={stroke} strokeWidth={1.3} opacity={0.6} />
         </>
       );
 
@@ -356,7 +360,7 @@ function renderSymbol(
               <Circle x={38} y={10} radius={18} fill="#E2DDD2" stroke={stroke} strokeWidth={1.8} />
             </>
           ) : (
-            <Rect x={-hw + 8} y={hd - 24} width={w - 16} height={18} rx={2} fill="#FFFFFF" stroke={stroke} strokeWidth={1.6} />
+            <Rect x={-hw + 8} y={hd - 24} width={w - 16} height={18} cornerRadius={2} fill="#FFFFFF" stroke={stroke} strokeWidth={1.6} />
           )}
         </>
       );
@@ -430,6 +434,7 @@ function renderSymbol(
         </>
       );
 
+    case 'bath-rug':
     case 'rug':
       return variant === 'round' ? (
         <>
@@ -555,7 +560,10 @@ export function FurnitureShape({
       }}
       onDragEnd={(e) => {
         e.cancelBubble = true;
-        onDragEnd(e.target.x(), e.target.y());
+        const snappedX = snapValue(e.target.x());
+        const snappedY = snapValue(e.target.y());
+        e.target.position({ x: snappedX, y: snappedY });
+        onDragEnd(snappedX, snappedY);
       }}
     >
       {isSelected && (
