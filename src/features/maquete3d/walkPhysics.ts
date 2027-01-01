@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { isWindowOpening, type FloorplanProject, type Opening, type Point, type Wall } from '../../types/floorplan';
-import { getWallSegmentsWithOpenings, polygonCentroid } from '../canvas/geometry';
+import { getWallSegmentsWithOpenings, pointInPolygon, polygonCentroid } from '../canvas/geometry';
 import { cmToMeters, toWorld3D } from './sceneMath';
 
-export const WALK_SPEED = 3.2;
-export const RUN_SPEED = 5.4;
-export const FLY_VERTICAL_SPEED = 3.0;
-export const JUMP_VELOCITY = 4.6;
-export const GRAVITY = 13.5;
-export const PLAYER_RADIUS_M = 0.28;
+const WALK_SPEED = 3.2;
+const RUN_SPEED = 5.4;
+const FLY_VERTICAL_SPEED = 3.0;
+const JUMP_VELOCITY = 4.6;
+const GRAVITY = 13.5;
+const PLAYER_RADIUS_M = 0.28;
 export const EYE_HEIGHT_M = 1.58;
 export const HEAD_HEIGHT_M = 1.62;
 export const MIN_CAM_DIST = 1.6;
@@ -144,28 +144,81 @@ export function raycastSpringArm(
     const u = (qpx * rz - qpz * rx) / denom;
 
     if (t >= 0 && t < best && u >= 0 && u <= 1) {
-      const safeDist = Math.max(0.35, t - s.halfThickM - wallBufferM);
+      const safeDist = Math.max(
+        0.14,
+        Math.min(t - s.halfThickM - 0.08, t - s.halfThickM - wallBufferM),
+      );
       if (safeDist < best) {
         best = safeDist;
       }
     }
   }
 
-  return Math.min(maxDist, Math.max(0.35, best));
+  return Math.min(maxDist, Math.max(0.14, best));
 }
 
-/** Spawn inteligente no centro do maior cômodo fechado */
+/** Spawn inteligente no centro do maior cômodo fechado (seguro também em polígonos côncavos) */
 export function computeSmartSpawn3D(
   project: Pick<FloorplanProject, 'rooms'>,
   centerCm: Point,
+  segments?: SolidSegment2D[],
 ): { x: number; z: number; yaw: number } {
   if (project.rooms.length === 0) {
     return { x: 0, z: 0, yaw: 0 };
   }
   const largest = [...project.rooms].sort((a, b) => b.areaM2 - a.areaM2)[0];
-  const c = polygonCentroid(largest.polygon);
-  const w = toWorld3D(c, centerCm);
-  return { x: w.x, z: w.z, yaw: 0 };
+  const poly = largest.polygon;
+  let spawnCm = polygonCentroid(poly);
+
+  if (poly.length >= 3 && !pointInPolygon(spawnCm, poly)) {
+    let found: Point | null = null;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const c = poly[(i + 2) % poly.length];
+      const candidate = {
+        x: (a.x + b.x + c.x) / 3,
+        y: (a.y + b.y + c.y) / 3,
+      };
+      if (pointInPolygon(candidate, poly)) {
+        found = candidate;
+        break;
+      }
+    }
+    if (!found) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const p of poly) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      outer: for (let gx = 1; gx <= 5; gx++) {
+        for (let gy = 1; gy <= 5; gy++) {
+          const candidate = {
+            x: minX + ((maxX - minX) * gx) / 6,
+            y: minY + ((maxY - minY) * gy) / 6,
+          };
+          if (pointInPolygon(candidate, poly)) {
+            found = candidate;
+            break outer;
+          }
+        }
+      }
+    }
+    if (found) {
+      spawnCm = found;
+    }
+  }
+
+  let world = toWorld3D(spawnCm, centerCm);
+  if (segments && segments.length > 0) {
+    world = resolveCircleWallCollision(world.x, world.z, PLAYER_RADIUS_M, segments);
+  }
+  return { x: world.x, z: world.z, yaw: 0 };
 }
 
 /** Passo de física independente de FPS para o modo Passear */
@@ -228,7 +281,13 @@ export function stepWalkPhysics(
 
 export interface AvatarController {
   group: THREE.Group;
-  updateAnimation: (speedMps: number, grounded: boolean, elapsed: number, dt: number) => void;
+  updateAnimation: (
+    speedMps: number,
+    grounded: boolean,
+    elapsed: number,
+    dt: number,
+    reducedMotion?: boolean,
+  ) => void;
 }
 
 /** Bonequinho arquiteto low-poly articulado estilo Roblox/maquete */
@@ -315,7 +374,7 @@ export function createAvatarMesh(): AvatarController {
 
   return {
     group,
-    updateAnimation: (speedMps, grounded, elapsed, dt) => {
+    updateAnimation: (speedMps, grounded, elapsed, dt, reducedMotion = false) => {
       const k = frameEase(0.22, dt);
       if (speedMps > 0.15 && grounded) {
         phase += dt * (4.5 + speedMps * 2.2);
@@ -330,8 +389,9 @@ export function createAvatarMesh(): AvatarController {
         rightLeg.rotation.x += (-0.28 - rightLeg.rotation.x) * k;
         leftArm.rotation.x += (-0.6 - leftArm.rotation.x) * k;
         rightArm.rotation.x += (-0.6 - rightArm.rotation.x) * k;
+        body.position.y += (0 - body.position.y) * k;
       } else {
-        const breathe = Math.sin(elapsed * 2.1) * 0.012;
+        const breathe = reducedMotion ? 0 : Math.sin(elapsed * 2.1) * 0.012;
         leftLeg.rotation.x += (0 - leftLeg.rotation.x) * k;
         rightLeg.rotation.x += (0 - rightLeg.rotation.x) * k;
         leftArm.rotation.x += (0 - leftArm.rotation.x) * k;

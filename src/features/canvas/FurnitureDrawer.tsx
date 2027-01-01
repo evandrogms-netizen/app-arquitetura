@@ -124,7 +124,7 @@ export function FurnitureDrawer({
                   type="button"
                   onClick={() => setSearch('')}
                   aria-label="Limpar busca"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg"
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg"
                   style={{ color: 'var(--texto-suave)' }}
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
@@ -144,12 +144,11 @@ export function FurnitureDrawer({
                     id={`cat-${cat}`}
                     type="button"
                     onClick={() => handleSelectCategory(cat)}
-                    className="shrink-0 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition active:scale-95"
+                    className="min-h-[44px] shrink-0 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition active:scale-95"
                     style={{
                       backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
                       borderColor: active ? 'var(--primaria)' : 'var(--borda)',
                       color: active ? 'var(--primaria-texto)' : 'var(--texto)',
-                      minBlockSize: '40px',
                     }}
                   >
                     {FURNITURE_CATEGORY_LABELS[cat]}
@@ -166,7 +165,7 @@ export function FurnitureDrawer({
                 type="button"
                 id="voltar-subgrupos"
                 onClick={() => setSubgroupId(null)}
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border px-2.5 text-xs font-bold active:scale-95"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border px-3 text-xs font-bold active:scale-95"
                 style={{
                   backgroundColor: 'var(--bg-app)',
                   borderColor: 'var(--borda)',

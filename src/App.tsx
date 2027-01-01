@@ -1,15 +1,10 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { TopBar } from './components/TopBar';
 import { BottomNav } from './components/BottomNav';
 import { BoasVindasCard } from './components/BoasVindasCard';
 import { UpdateBanner } from './components/UpdateBanner';
-import { AbaCriar } from './components/AbaCriar';
-import { AbaProjetos } from './components/AbaProjetos';
-import { AbaMissoes } from './components/AbaMissoes';
-import { AbaGuia } from './components/AbaGuia';
-import { DownloadLandingPage } from './pages/DownloadLandingPage';
 import { useAppStore } from './store/useAppStore';
 import { useFloorplanStore } from './store/useFloorplanStore';
 import { useDriveSyncStore } from './store/useDriveSyncStore';
@@ -17,6 +12,48 @@ import {
   checkForAppUpdate,
   type ReadyAppUpdate,
 } from './services/otaUpdater';
+
+const DownloadLandingPage = lazy(() =>
+  import('./pages/DownloadLandingPage').then((m) => ({
+    default: m.DownloadLandingPage,
+  })),
+);
+const AbaCriar = lazy(() =>
+  import('./components/AbaCriar').then((m) => ({ default: m.AbaCriar })),
+);
+const AbaProjetos = lazy(() =>
+  import('./components/AbaProjetos').then((m) => ({ default: m.AbaProjetos })),
+);
+const AbaMissoes = lazy(() =>
+  import('./components/AbaMissoes').then((m) => ({ default: m.AbaMissoes })),
+);
+const AbaGuia = lazy(() =>
+  import('./components/AbaGuia').then((m) => ({ default: m.AbaGuia })),
+);
+
+function PaperLoadingShell() {
+  return (
+    <div
+      className="flex min-h-dvh items-center justify-center p-6"
+      style={{ backgroundColor: 'var(--bg-app)', color: 'var(--texto-suave)' }}
+      aria-busy="true"
+    >
+      <p className="text-xs font-semibold">Abrindo prancheta...</p>
+    </div>
+  );
+}
+
+function TabLoadingShell() {
+  return (
+    <div
+      className="flex min-h-[40dvh] items-center justify-center p-6"
+      style={{ color: 'var(--texto-suave)' }}
+      aria-busy="true"
+    >
+      <p className="text-xs font-semibold">Carregando...</p>
+    </div>
+  );
+}
 
 function shouldShowAppDirectly(): boolean {
   if (Capacitor.isNativePlatform()) return true;
@@ -78,7 +115,9 @@ export function App() {
   if (!showApp) {
     return (
       <MotionConfig reducedMotion="user">
-        <DownloadLandingPage onOpenWebApp={handleOpenWebApp} />
+        <Suspense fallback={<PaperLoadingShell />}>
+          <DownloadLandingPage onOpenWebApp={handleOpenWebApp} />
+        </Suspense>
       </MotionConfig>
     );
   }
@@ -97,7 +136,9 @@ export function App() {
 
         {modoPrancheta ? (
           <main className="w-full flex-1 px-0 pt-0">
-            <AbaCriar />
+            <Suspense fallback={<PaperLoadingShell />}>
+              <AbaCriar />
+            </Suspense>
           </main>
         ) : (
           <main
@@ -112,9 +153,11 @@ export function App() {
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.16, ease: 'easeOut' }}
               >
-                {abaAtiva === 'projetos' && <AbaProjetos />}
-                {abaAtiva === 'missoes' && <AbaMissoes />}
-                {abaAtiva === 'guia' && <AbaGuia />}
+                <Suspense fallback={<TabLoadingShell />}>
+                  {abaAtiva === 'projetos' && <AbaProjetos />}
+                  {abaAtiva === 'missoes' && <AbaMissoes />}
+                  {abaAtiva === 'guia' && <AbaGuia />}
+                </Suspense>
               </motion.div>
             </AnimatePresence>
           </main>

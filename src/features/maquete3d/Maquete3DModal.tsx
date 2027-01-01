@@ -12,36 +12,28 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import {
-  FLOOR_MATERIAL_INFO,
-  isWindowOpening,
-  ROOF_COLOR_SWATCHES,
-  ROOF_STYLES,
-  type FloorplanProject,
-} from '../../types/floorplan';
-import { resolveWallStrokeColor, wallLength } from '../canvas/geometry';
+import type { FloorplanProject } from '../../types/floorplan';
 import { computeBrazilSunState } from '../sun/sunMath';
 import { SunControlBar } from '../sun/SunControlBar';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
-import { buildFurnitureMesh } from './furniture3D';
-import { buildRoofMesh } from './roof3D';
+import { downloadDataUrl, shareNativeBase64File } from '../../utils/shareFile';
+import { slugifyFileName } from '../../utils/text';
+import {
+  buildHouseGroup,
+  disposeObjectTree,
+  type InteractiveDoor,
+  type ViewMode3D,
+} from './houseBuilder3D';
+import { RoofControlBar } from './RoofControlBar';
 import {
   cmToMeters,
   computeProjectBoundingSphere,
-  DOOR_HEIGHT_CM,
   getProjectCenterCm,
-  HALF_WALL_HEIGHT_CM,
-  sliceWallIntoSolidBoxes,
-  toWorld3D,
-  WINDOW_SILL_CM,
-  WINDOW_TOP_CM,
 } from './sceneMath';
 import {
-  buildSolidWallSegments3D,
   computeSmartSpawn3D,
   createAvatarMesh,
   DEFAULT_CAM_DIST,
-  DOOR_PROXIMITY_M,
   EYE_HEIGHT_M,
   frameEase,
   HEAD_HEIGHT_M,
@@ -60,41 +52,15 @@ import { WalkHud, type PlayerPose2D } from './WalkHud';
 
 CameraControls.install({ THREE });
 
-type ViewMode = 'maquete' | 'meia-parede' | 'passear';
-
-interface InteractiveDoor {
-  x: number;
-  z: number;
-  kind: 'swing' | 'double' | 'slide' | 'garage';
-  pivotA?: THREE.Group;
-  pivotB?: THREE.Group;
-  panel?: THREE.Mesh;
-  baseX?: number;
-  baseY?: number;
-  openRotA?: number;
-  openRotB?: number;
-  slideDist?: number;
-  liftDist?: number;
-  openFactor: number;
-}
-
 interface Maquete3DModalProps {
   project: FloorplanProject;
   tema: 'papel' | 'escuro';
   onClose: () => void;
 }
 
-function disposeObjectTree(obj: THREE.Object3D) {
-  obj.traverse((child) => {
-    if (child instanceof THREE.Mesh) {
-      child.geometry?.dispose();
-      if (Array.isArray(child.material)) {
-        child.material.forEach((m) => m.dispose());
-      } else {
-        child.material?.dispose();
-      }
-    }
-  });
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function createWebGLSafe(canvas: HTMLCanvasElement): THREE.WebGLRenderer | null {
@@ -103,11 +69,28 @@ function createWebGLSafe(canvas: HTMLCanvasElement): THREE.WebGLRenderer | null 
       canvas,
       antialias: true,
       alpha: false,
-      preserveDrawingBuffer: true,
       powerPreference: 'default',
     });
   } catch {
     return null;
+  }
+}
+
+function exitFullscreenAndUnlock(): void {
+  try {
+    const orientation = screen.orientation as ScreenOrientation & {
+      unlock?: () => void;
+    };
+    orientation?.unlock?.();
+  } catch {
+    // Ignora caso o navegador não suporte desbloqueio programático
+  }
+  try {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  } catch {
+    // Ignora se já saiu da tela cheia
   }
 }
 
@@ -120,6 +103,7 @@ export default function Maquete3DModal({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
   const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
   const groundMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const sceneGroupRef = useRef<THREE.Group | null>(null);
@@ -129,12 +113,16 @@ export default function Maquete3DModal({
   const interactiveDoorsRef = useRef<InteractiveDoor[]>([]);
   const solidSegmentsRef = useRef<SolidSegment2D[]>([]);
 
-  const modeRef = useRef<ViewMode>('maquete');
+  const modeRef = useRef<ViewMode3D>('maquete');
   const firstPersonRef = useRef(false);
   const runningRef = useRef(false);
   const flyingRef = useRef(false);
   const camDistRef = useRef(DEFAULT_CAM_DIST);
   const smoothCamDistRef = useRef(DEFAULT_CAM_DIST);
+  const needsRenderRef = useRef(true);
+  const reducedMotionRef = useRef(prefersReducedMotion());
+  const wallHeightMRef = useRef(cmToMeters(project.heightCm || 280));
+  const lastEmittedPoseRef = useRef<PlayerPose2D>({ x: 0, z: 0, yaw: 0 });
 
   const walkStateRef = useRef<WalkState>({
     x: 0,
@@ -159,13 +147,14 @@ export default function Maquete3DModal({
   const roof = useFloorplanStore((s) => s.roof);
   const setRoof = useFloorplanStore((s) => s.setRoof);
 
-  const [mode, setMode] = useState<ViewMode>('maquete');
+  const [mode, setMode] = useState<ViewMode3D>('maquete');
   const [webglError, setWebglError] = useState(false);
   const [photoMsg, setPhotoMsg] = useState('');
   const [sunOpen, setSunOpen] = useState(false);
   const [roofOpen, setRoofOpen] = useState(false);
   const [sunHour, setSunHour] = useState(10);
   const [sunPlaying, setSunPlaying] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [firstPerson, setFirstPerson] = useState(false);
   const [running, setRunning] = useState(false);
@@ -173,22 +162,36 @@ export default function Maquete3DModal({
   const [playerPose, setPlayerPose] = useState<PlayerPose2D>({ x: 0, z: 0, yaw: 0 });
 
   const isDark = tema === 'escuro';
-  const centerCm = useMemo(() => getProjectCenterCm(project), [project]);
+  const centerCm = useMemo(
+    () => getProjectCenterCm({ walls: project.walls, furniture: project.furniture }),
+    [project.walls, project.furniture],
+  );
+
+  const projectRef = useRef(project);
+  const centerCmRef = useRef(centerCm);
+  useEffect(() => {
+    projectRef.current = project;
+    centerCmRef.current = centerCm;
+    wallHeightMRef.current = cmToMeters(project.heightCm || 280);
+  }, [project, centerCm]);
 
   const applyCameraForMode = useCallback(
-    (nextMode: ViewMode, instant = false) => {
+    (nextMode: ViewMode3D, instant = false) => {
       const camera = cameraRef.current;
       const controls = controlsRef.current;
       if (!camera || !controls) return;
 
-      const sphere = computeProjectBoundingSphere(project);
+      const proj = projectRef.current;
+      const curCenter = centerCmRef.current;
+      const sphere = computeProjectBoundingSphere(proj);
+
       if (nextMode === 'passear') {
         controls.enabled = false;
         const aspect = Math.max(0.35, camera.aspect || 1);
         camera.fov = aspect < 0.85 ? 82 : 70;
         camera.updateProjectionMatrix();
 
-        const spawn = computeSmartSpawn3D(project, centerCm);
+        const spawn = computeSmartSpawn3D(proj, curCenter, solidSegmentsRef.current);
         walkStateRef.current = {
           x: spawn.x,
           y: 0,
@@ -201,19 +204,23 @@ export default function Maquete3DModal({
         };
         camDistRef.current = DEFAULT_CAM_DIST;
         smoothCamDistRef.current = DEFAULT_CAM_DIST;
+        lastEmittedPoseRef.current = { x: spawn.x, z: spawn.z, yaw: spawn.yaw };
         setPlayerPose({ x: spawn.x, z: spawn.z, yaw: spawn.yaw });
       } else {
         controls.enabled = true;
         camera.fov = 48;
         camera.updateProjectionMatrix();
 
-        // Enquadra confortavelmente com margem generosa em celular em pé e deitado
         const halfW = sphere.widthM / 2 + 1.2;
         const halfD = sphere.depthM / 2 + 1.2;
         const targetY = sphere.center.y * 0.4;
         const box = new THREE.Box3(
           new THREE.Vector3(-halfW, 0, -halfD),
-          new THREE.Vector3(halfW, sphere.heightM * (nextMode === 'meia-parede' ? 0.5 : 1), halfD),
+          new THREE.Vector3(
+            halfW,
+            sphere.heightM * (nextMode === 'meia-parede' ? 0.5 : 1),
+            halfD,
+          ),
         );
 
         const dir = new THREE.Vector3(
@@ -222,7 +229,9 @@ export default function Maquete3DModal({
           0.82,
         ).normalize();
         const dist = Math.max(9, sphere.radius * 2.1);
+        const animateCam = !(instant || reducedMotionRef.current);
 
+        // Define o ângulo de forma síncrona antes de enquadrar para evitar transições concorrentes
         void controls.setLookAt(
           sphere.center.x + dir.x * dist,
           Math.max(3.5, targetY + dir.y * dist),
@@ -230,325 +239,32 @@ export default function Maquete3DModal({
           sphere.center.x,
           targetY,
           sphere.center.z,
-          !instant,
+          false,
         );
-        void controls.fitToBox(box, !instant, {
+        void controls.fitToBox(box, animateCam, {
           paddingTop: 1.6,
           paddingBottom: 1.8,
           paddingLeft: 1.4,
           paddingRight: 1.4,
         });
       }
+
+      needsRenderRef.current = true;
     },
-    [centerCm, project],
+    [],
   );
 
-  // Constrói a cena 3D (pisos, paredes recortadas, portas/janelas interativas, móveis e telhado)
-  const rebuildHouseGeometry = useCallback(
-    (activeMode: ViewMode) => {
-      const root = sceneGroupRef.current;
-      if (!root) return;
-
-      while (root.children.length > 0) {
-        const child = root.children[0];
-        disposeObjectTree(child);
-        root.remove(child);
-      }
-      interactiveDoorsRef.current = [];
-      solidSegmentsRef.current = buildSolidWallSegments3D(project.walls, project.openings, centerCm);
-
-      const sphere = computeProjectBoundingSphere(project);
-      const maxWallH =
-        activeMode === 'meia-parede' ? HALF_WALL_HEIGHT_CM : project.heightCm || 280;
-
-      // Base/terreno elegante estilo maquete arquitetônica
-      const baseW = sphere.widthM + 4.8;
-      const baseD = sphere.depthM + 4.8;
-      const baseGeo = new THREE.BoxGeometry(baseW, 0.16, baseD);
-      const baseMat = new THREE.MeshStandardMaterial({
-        color: isDark ? '#1B3650' : '#E7E1D5',
-        roughness: 0.92,
-      });
-      const baseMesh = new THREE.Mesh(baseGeo, baseMat);
-      baseMesh.position.set(0, -0.09, 0);
-      baseMesh.receiveShadow = true;
-      root.add(baseMesh);
-
-      // Grade sutil na base
-      const gridSize = Math.ceil(Math.max(baseW, baseD));
-      const grid = new THREE.GridHelper(
-        gridSize,
-        gridSize,
-        isDark ? 0x68b0d8 : 0xbab09e,
-        isDark ? 0x264866 : 0xd9d2c4,
-      );
-      grid.position.y = -0.005;
-      root.add(grid);
-
-      // Pisos reais dos cômodos
-      for (const room of project.rooms) {
-        if (room.polygon.length < 3) continue;
-        const shape = new THREE.Shape();
-        const first = toWorld3D(room.polygon[0], centerCm);
-        shape.moveTo(first.x, -first.z);
-        for (let i = 1; i < room.polygon.length; i++) {
-          const p = toWorld3D(room.polygon[i], centerCm);
-          shape.lineTo(p.x, -p.z);
-        }
-        shape.closePath();
-
-        const floorGeo = new THREE.ShapeGeometry(shape);
-        const matInfo = FLOOR_MATERIAL_INFO[room.floorMaterial];
-        const floorMat = new THREE.MeshStandardMaterial({
-          color: isDark ? matInfo.fillEscuro : matInfo.fillPapel,
-          roughness: room.floorMaterial === 'agua-piscina' ? 0.16 : 0.85,
-          metalness: room.floorMaterial === 'agua-piscina' ? 0.18 : 0.02,
-          side: THREE.DoubleSide,
-        });
-        const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-        floorMesh.rotation.x = -Math.PI / 2;
-        floorMesh.position.y = 0.008;
-        floorMesh.receiveShadow = true;
-        root.add(floorMesh);
-      }
-
-      // Paredes recortadas com vãos reais
-      const defaultWallColor = isDark ? '#DCE6EE' : '#F6F3EC';
-      const capColor = isDark ? '#68B0D8' : '#2B2D2F';
-      const wallMat = new THREE.MeshStandardMaterial({ color: defaultWallColor, roughness: 0.82 });
-      const wallCapMat = new THREE.MeshStandardMaterial({ color: capColor, roughness: 0.7 });
-      const doorLeafMat = new THREE.MeshStandardMaterial({ color: '#C29A6D', roughness: 0.65 });
-      const gateMetalMat = new THREE.MeshStandardMaterial({
-        color: isDark ? '#6B7E8C' : '#4A5560',
-        roughness: 0.42,
-        metalness: 0.55,
-      });
-      const windowGlassMat = new THREE.MeshPhysicalMaterial({
-        color: '#A9DFF4',
-        transparent: true,
-        opacity: 0.36,
-        roughness: 0.08,
-        metalness: 0.1,
-        reflectivity: 0.85,
-      });
-      const windowFrameMat = new THREE.MeshStandardMaterial({
-        color: isDark ? '#68B0D8' : '#1D4E6B',
-        roughness: 0.45,
-        metalness: 0.25,
-      });
-
-      const initialOpen = activeMode === 'passear' ? 0 : 0.65;
-
-      for (const wall of project.walls) {
-        const lenCm = wallLength(wall);
-        if (lenCm < 5) continue;
-
-        const pStart = toWorld3D(wall.start, centerCm);
-        const pEnd = toWorld3D(wall.end, centerCm);
-        const angle = Math.atan2(pEnd.z - pStart.z, pEnd.x - pStart.x);
-        const ux = (wall.end.x - wall.start.x) / lenCm;
-        const uy = (wall.end.y - wall.start.y) / lenCm;
-        const thicknessM = Math.max(0.1, cmToMeters(wall.thicknessCm));
-
-        const normalizedWallColor = (wall.color ?? '').trim().toLowerCase();
-        const resolvedWallColor =
-          !normalizedWallColor || normalizedWallColor === '#2b2d2f'
-            ? defaultWallColor
-            : resolveWallStrokeColor(wall.color, isDark, defaultWallColor);
-
-        const solidBoxes = sliceWallIntoSolidBoxes(wall, project.openings, maxWallH);
-        for (const sb of solidBoxes) {
-          const segLenM = cmToMeters(sb.offsetEndCm - sb.offsetStartCm);
-          const segHM = cmToMeters(sb.yTopCm - sb.yBottomCm);
-          if (segLenM < 0.02 || segHM < 0.02) continue;
-
-          const midOffset = (sb.offsetStartCm + sb.offsetEndCm) / 2;
-          const midPt = toWorld3D(
-            { x: wall.start.x + ux * midOffset, y: wall.start.y + uy * midOffset },
-            centerCm,
-          );
-
-          const segmentMat = wallMat.clone();
-          segmentMat.color.set(resolvedWallColor);
-
-          const mesh = new THREE.Mesh(
-            new THREE.BoxGeometry(segLenM, segHM, thicknessM),
-            segmentMat,
-          );
-          mesh.position.set(midPt.x, cmToMeters(sb.yBottomCm) + segHM / 2, midPt.z);
-          mesh.rotation.y = -angle;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          root.add(mesh);
-
-          if (activeMode === 'meia-parede' && sb.yTopCm >= maxWallH - 1) {
-            const cap = new THREE.Mesh(
-              new THREE.BoxGeometry(segLenM + 0.005, 0.04, thicknessM + 0.01),
-              wallCapMat.clone(),
-            );
-            cap.position.set(midPt.x, cmToMeters(sb.yTopCm) + 0.02, midPt.z);
-            cap.rotation.y = -angle;
-            root.add(cap);
-          }
-        }
-
-        // Portas, janelas e portões (com abertura automática ao se aproximar no Passear)
-        const wallOps = project.openings.filter((o) => o.wallId === wall.id);
-        for (const op of wallOps) {
-          const opCenter = toWorld3D(
-            { x: wall.start.x + ux * op.offsetCm, y: wall.start.y + uy * op.offsetCm },
-            centerCm,
-          );
-          const opGroup = new THREE.Group();
-          opGroup.position.set(opCenter.x, 0, opCenter.z);
-          opGroup.rotation.y = -angle;
-
-          const opW = cmToMeters(op.widthCm);
-          if (isWindowOpening(op.type)) {
-            const sillCm = op.type === 'janela-alta' ? 155 : WINDOW_SILL_CM;
-            const bottom = cmToMeters(Math.min(sillCm, maxWallH));
-            const top = cmToMeters(Math.min(WINDOW_TOP_CM, maxWallH));
-            const winH = Math.max(0.05, top - bottom);
-            if (maxWallH > sillCm + 5) {
-              const glass = new THREE.Mesh(
-                new THREE.BoxGeometry(opW, winH, 0.04),
-                windowGlassMat.clone(),
-              );
-              glass.position.set(0, bottom + winH / 2, 0);
-              opGroup.add(glass);
-
-              const bar = new THREE.Mesh(
-                new THREE.BoxGeometry(opW, 0.04, 0.07),
-                windowFrameMat.clone(),
-              );
-              bar.position.set(0, bottom + 0.02, 0);
-              opGroup.add(bar);
-            }
-          } else if (op.type === 'vao-aberto') {
-            // Passagem aberta: sem folha!
-          } else if (op.type === 'porta-dupla' || op.type === 'portao-duplo') {
-            const leafH = cmToMeters(Math.min(op.heightCm || DOOR_HEIGHT_CM, maxWallH));
-            const mat = op.type === 'portao-duplo' ? gateMetalMat : doorLeafMat;
-            const halfW = opW / 2;
-
-            const pivotA = new THREE.Group();
-            pivotA.position.set(-halfW, leafH / 2, 0);
-            const leafA = new THREE.Mesh(new THREE.BoxGeometry(halfW - 0.01, leafH, 0.045), mat.clone());
-            leafA.position.set(halfW / 2, 0, 0);
-            pivotA.add(leafA);
-            const openRotA = (Math.PI / 2) * 0.85 * op.swingSide;
-            pivotA.rotation.y = openRotA * initialOpen;
-            opGroup.add(pivotA);
-
-            const pivotB = new THREE.Group();
-            pivotB.position.set(halfW, leafH / 2, 0);
-            const leafB = new THREE.Mesh(new THREE.BoxGeometry(halfW - 0.01, leafH, 0.045), mat.clone());
-            leafB.position.set(-halfW / 2, 0, 0);
-            pivotB.add(leafB);
-            const openRotB = -(Math.PI / 2) * 0.85 * op.swingSide;
-            pivotB.rotation.y = openRotB * initialOpen;
-            opGroup.add(pivotB);
-
-            interactiveDoorsRef.current.push({
-              x: opCenter.x,
-              z: opCenter.z,
-              kind: 'double',
-              pivotA,
-              pivotB,
-              openRotA,
-              openRotB,
-              openFactor: initialOpen,
-            });
-          } else if (op.type === 'porta-correr' || op.type === 'portao-correr') {
-            const leafH = cmToMeters(Math.min(op.heightCm || DOOR_HEIGHT_CM, maxWallH));
-            const mat = op.type === 'portao-correr' ? gateMetalMat : windowGlassMat;
-            const panel = new THREE.Mesh(new THREE.BoxGeometry(opW * 0.6, leafH, 0.05), mat.clone());
-            const baseX = -opW * 0.2;
-            const slideDist = opW * 0.42;
-            panel.position.set(baseX + slideDist * initialOpen, leafH / 2, 0.03);
-            opGroup.add(panel);
-
-            interactiveDoorsRef.current.push({
-              x: opCenter.x,
-              z: opCenter.z,
-              kind: 'slide',
-              panel,
-              baseX,
-              slideDist,
-              openFactor: initialOpen,
-            });
-          } else if (op.type === 'portao-garagem') {
-            const leafH = cmToMeters(Math.min(op.heightCm || 220, maxWallH));
-            const panel = new THREE.Mesh(
-              new THREE.BoxGeometry(opW, leafH, 0.06),
-              gateMetalMat.clone(),
-            );
-            const baseY = leafH / 2;
-            const liftDist = leafH * 0.86;
-            panel.position.set(0, baseY + liftDist * initialOpen, 0);
-            opGroup.add(panel);
-
-            interactiveDoorsRef.current.push({
-              x: opCenter.x,
-              z: opCenter.z,
-              kind: 'garage',
-              panel,
-              baseY,
-              liftDist,
-              openFactor: initialOpen,
-            });
-          } else {
-            // porta, porta-pivotante, portao-social
-            const leafH = cmToMeters(Math.min(op.heightCm || DOOR_HEIGHT_CM, maxWallH));
-            const mat = op.type === 'portao-social' ? gateMetalMat : doorLeafMat;
-            const leaf = new THREE.Mesh(new THREE.BoxGeometry(opW, leafH, 0.045), mat.clone());
-            const hingeX = (-opW / 2) * op.hingeSide;
-            const swingPivot = new THREE.Group();
-            swingPivot.position.set(hingeX, leafH / 2, 0);
-            leaf.position.set((opW / 2) * op.hingeSide, 0, 0);
-            swingPivot.add(leaf);
-            const openRotA = (Math.PI / 2) * 0.88 * op.swingSide * op.hingeSide;
-            swingPivot.rotation.y = openRotA * initialOpen;
-            opGroup.add(swingPivot);
-
-            interactiveDoorsRef.current.push({
-              x: opCenter.x,
-              z: opCenter.z,
-              kind: 'swing',
-              pivotA: swingPivot,
-              openRotA,
-              openFactor: initialOpen,
-            });
-          }
-          root.add(opGroup);
-        }
-      }
-
-      // 280+ móveis low-poly em escala real
-      for (const item of project.furniture) {
-        const pos = toWorld3D({ x: item.x, y: item.y }, centerCm);
-        const meshGroup = buildFurnitureMesh(item);
-        meshGroup.position.set(pos.x, 0.01, pos.z);
-        root.add(meshGroup);
-      }
-
-      // Telhado visível em Maquete e por dentro em Passear (oculto em Corte!)
-      if (activeMode === 'maquete' || activeMode === 'passear') {
-        const roofGroup = buildRoofMesh({ ...project, roof }, centerCm);
-        if (roofGroup) {
-          root.add(roofGroup);
-        }
-      }
-
-      wallMat.dispose();
-      wallCapMat.dispose();
-      doorLeafMat.dispose();
-      gateMetalMat.dispose();
-      windowGlassMat.dispose();
-      windowFrameMat.dispose();
-    },
-    [centerCm, isDark, project, roof],
-  );
+  // Mantém preferência de movimento reduzido sincronizada
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotionRef.current = mq.matches;
+    const onChange = (e: MediaQueryListEvent) => {
+      reducedMotionRef.current = e.matches;
+    };
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
 
   // Inicialização única do Three.js + limpeza rigorosa ao fechar
   useEffect(() => {
@@ -572,6 +288,17 @@ export default function Maquete3DModal({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     rendererRef.current = renderer;
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglError(true);
+    };
+    const onContextRestored = () => {
+      setWebglError(false);
+      needsRenderRef.current = true;
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
 
     const scene = new THREE.Scene();
     const initialBg = isDark ? '#13293D' : '#ECE7DC';
@@ -604,6 +331,7 @@ export default function Maquete3DModal({
       isDark ? 0.92 : 1.08,
     );
     scene.add(hemi);
+    hemiLightRef.current = hemi;
 
     const sun = new THREE.DirectionalLight('#FFF7E8', isDark ? 1.05 : 1.35);
     sun.position.set(12, 18, 10);
@@ -643,8 +371,8 @@ export default function Maquete3DModal({
     scene.add(avatar.group);
     avatarRef.current = avatar;
 
-    rebuildHouseGeometry(modeRef.current);
     applyCameraForMode(modeRef.current, true);
+    needsRenderRef.current = true;
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -657,6 +385,8 @@ export default function Maquete3DModal({
       lastTime = now;
       elapsed += dt;
 
+      let shouldRender = needsRenderRef.current;
+
       if (modeRef.current === 'passear') {
         const st = walkStateRef.current;
         st.flying = flyingRef.current;
@@ -666,7 +396,7 @@ export default function Maquete3DModal({
         avatar.group.position.set(st.x, st.y, st.z);
         avatar.group.rotation.y = st.yaw;
         avatar.group.visible = !firstPersonRef.current;
-        avatar.updateAnimation(speed, st.grounded, elapsed, dt);
+        avatar.updateAnimation(speed, st.grounded, elapsed, dt, reducedMotionRef.current);
 
         // Câmera 1ª ou 3ª pessoa com Spring-Arm anti-parede
         const cosP = Math.cos(st.pitch);
@@ -681,14 +411,17 @@ export default function Maquete3DModal({
           const backX = Math.sin(st.yaw) * cosP;
           const backZ = Math.cos(st.yaw) * cosP;
           const targetY = st.y + HEAD_HEIGHT_M;
-          const safeDist = raycastSpringArm(
-            st.x,
-            st.z,
-            backX,
-            backZ,
-            camDistRef.current,
-            solidSegmentsRef.current,
-          );
+          const safeDist =
+            st.y >= wallHeightMRef.current
+              ? camDistRef.current
+              : raycastSpringArm(
+                  st.x,
+                  st.z,
+                  backX,
+                  backZ,
+                  camDistRef.current,
+                  solidSegmentsRef.current,
+                );
           smoothCamDistRef.current += (safeDist - smoothCamDistRef.current) * frameEase(0.24, dt);
           const dist = smoothCamDistRef.current;
           const camX = st.x + backX * dist;
@@ -698,11 +431,11 @@ export default function Maquete3DModal({
           camera.lookAt(st.x, targetY - 0.14, st.z);
         }
 
-        // Portas e portões abrem automaticamente ao chegar perto!
+        // Portas e portões abrem automaticamente ao chegar perto
         const doorK = frameEase(0.14, dt);
         for (const door of interactiveDoorsRef.current) {
           const distToPlayer = Math.hypot(door.x - st.x, door.z - st.z);
-          const targetOpen = distToPlayer <= DOOR_PROXIMITY_M ? 1 : 0;
+          const targetOpen = distToPlayer <= door.triggerRadius ? 1 : 0;
           door.openFactor += (targetOpen - door.openFactor) * doorK;
 
           if (door.kind === 'swing' && door.pivotA && door.openRotA !== undefined) {
@@ -712,22 +445,37 @@ export default function Maquete3DModal({
             door.pivotB.rotation.y = (door.openRotB ?? 0) * door.openFactor;
           } else if (door.kind === 'slide' && door.panel && door.baseX !== undefined) {
             door.panel.position.x = door.baseX + (door.slideDist ?? 0) * door.openFactor;
-          } else if (door.kind === 'garage' && door.panel && door.baseY !== undefined) {
-            door.panel.position.y = door.baseY + (door.liftDist ?? 0) * door.openFactor;
+          } else if (door.kind === 'garage' && door.pivotA) {
+            door.pivotA.rotation.x = (door.openRotA ?? -(Math.PI / 2) * 0.92) * door.openFactor;
           }
         }
 
-        // Atualiza mini-mapa (~15 Hz para poupar bateria no Galaxy S20)
+        // Atualiza mini-mapa (~15 Hz) apenas quando o jogador realmente se moveu ou girou
         if (elapsed - lastPoseEmit >= 0.065) {
           lastPoseEmit = elapsed;
-          setPlayerPose({ x: st.x, z: st.z, yaw: st.yaw });
+          const prev = lastEmittedPoseRef.current;
+          if (
+            Math.abs(st.x - prev.x) > 0.01 ||
+            Math.abs(st.z - prev.z) > 0.01 ||
+            Math.abs(st.yaw - prev.yaw) > 0.01
+          ) {
+            lastEmittedPoseRef.current = { x: st.x, z: st.z, yaw: st.yaw };
+            setPlayerPose({ x: st.x, z: st.z, yaw: st.yaw });
+          }
         }
+
+        shouldRender = true;
       } else {
         avatar.group.visible = false;
-        controls.update(dt);
+        if (controls.update(dt)) {
+          shouldRender = true;
+        }
       }
 
-      renderer.render(scene, camera);
+      if (shouldRender) {
+        needsRenderRef.current = false;
+        renderer.render(scene, camera);
+      }
     };
     rafId = window.requestAnimationFrame(animate);
 
@@ -741,12 +489,15 @@ export default function Maquete3DModal({
       }
       cameraRef.current.updateProjectionMatrix();
       rendererRef.current.setSize(w, h, false);
+      needsRenderRef.current = true;
     });
     ro.observe(container);
 
     return () => {
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
       disposeObjectTree(rootGroup);
       disposeObjectTree(avatar.group);
@@ -759,20 +510,85 @@ export default function Maquete3DModal({
       renderer.dispose();
       rendererRef.current = null;
       sceneRef.current = null;
+      hemiLightRef.current = null;
       sunLightRef.current = null;
       groundMatRef.current = null;
       sceneGroupRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
       avatarRef.current = null;
+      exitFullscreenAndUnlock();
     };
-  }, [applyCameraForMode, isDark, rebuildHouseGeometry]);
+    // Inicializa WebGL uma única vez no mount para evitar perda de contexto/câmera
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applyCameraForMode]);
 
-  // Atualiza posição do Sol, cor do céu, névoa e sombras em tempo real
+  // Reconstrói apenas a geometria da casa sem reiniciar o contexto WebGL nem a câmera
+  useEffect(() => {
+    const root = sceneGroupRef.current;
+    if (!root) return;
+
+    while (root.children.length > 0) {
+      const child = root.children[0];
+      disposeObjectTree(child);
+      root.remove(child);
+    }
+
+    const built = buildHouseGroup({
+      project: {
+        walls: project.walls,
+        openings: project.openings,
+        rooms: project.rooms,
+        furniture: project.furniture,
+        heightCm: project.heightCm,
+        roof,
+      },
+      centerCm,
+      roof,
+      isDark,
+      activeMode: mode,
+    });
+
+    root.add(built.group);
+    interactiveDoorsRef.current = built.interactiveDoors;
+    solidSegmentsRef.current = built.solidSegments;
+
+    const sun = sunLightRef.current;
+    if (sun) {
+      const d = Math.max(14, built.sphere.radius * 1.45);
+      sun.shadow.camera.left = -d;
+      sun.shadow.camera.right = d;
+      sun.shadow.camera.top = d;
+      sun.shadow.camera.bottom = -d;
+      sun.shadow.camera.far = Math.max(52, d * 3);
+      sun.shadow.camera.updateProjectionMatrix();
+    }
+
+    needsRenderRef.current = true;
+  }, [
+    project.walls,
+    project.openings,
+    project.rooms,
+    project.furniture,
+    project.heightCm,
+    centerCm,
+    roof,
+    isDark,
+    mode,
+  ]);
+
+  // Atualiza tema, posição do Sol, cor do céu, névoa e sombras sem recriar a cena
   useEffect(() => {
     const sun = sunLightRef.current;
     const scene = sceneRef.current;
+    const hemi = hemiLightRef.current;
     if (!sun || !scene) return;
+
+    if (hemi) {
+      hemi.color.set(isDark ? '#C8E0F4' : '#FFFDF8');
+      hemi.groundColor.set(isDark ? '#1B3650' : '#C9BFA9');
+      hemi.intensity = isDark ? 0.92 : 1.08;
+    }
 
     const state = computeBrazilSunState(sunHour, northAngleDeg);
     const radius = 22;
@@ -784,13 +600,18 @@ export default function Maquete3DModal({
     sun.color.set(state.lightColor);
     sun.intensity = isDark ? state.intensity * 0.85 : state.intensity;
     const skyHex = isDark ? state.skyColorEscuro : state.skyColorPapel;
-    scene.background = new THREE.Color(skyHex);
+    if (scene.background instanceof THREE.Color) {
+      scene.background.set(skyHex);
+    } else {
+      scene.background = new THREE.Color(skyHex);
+    }
     if (scene.fog instanceof THREE.Fog) {
       scene.fog.color.set(skyHex);
     }
     if (groundMatRef.current) {
       groundMatRef.current.color.set(skyHex).multiplyScalar(isDark ? 0.86 : 0.94);
     }
+    needsRenderRef.current = true;
   }, [isDark, northAngleDeg, sunHour]);
 
   // Animação suave da passagem do dia (6h -> 18h)
@@ -802,26 +623,56 @@ export default function Maquete3DModal({
     return () => window.clearInterval(id);
   }, [sunPlaying]);
 
-  const handleModeChange = (nextMode: ViewMode) => {
+  // Sincroniza estado de tela cheia e fecha com a tecla Escape
+  const handleClose = useCallback(() => {
+    exitFullscreenAndUnlock();
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleClose();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [handleClose]);
+
+  const handleModeChange = (nextMode: ViewMode3D) => {
     modeRef.current = nextMode;
     setMode(nextMode);
     if (nextMode !== 'passear') {
       walkInputRef.current.moveX = 0;
       walkInputRef.current.moveForward = 0;
+      walkInputRef.current.run = false;
       walkInputRef.current.jumpPressed = false;
       walkInputRef.current.descendPressed = false;
+      runningRef.current = false;
+      setRunning(false);
     } else {
       setRoofOpen(false);
       setSunOpen(false);
     }
-    rebuildHouseGeometry(nextMode);
     applyCameraForMode(nextMode);
   };
 
   const handleRotateLandscape = async () => {
+    if (document.fullscreenElement) {
+      exitFullscreenAndUnlock();
+      return;
+    }
     try {
       const rootEl = document.documentElement;
-      if (!document.fullscreenElement && rootEl.requestFullscreen) {
+      if (rootEl.requestFullscreen) {
         await rootEl.requestFullscreen();
       }
       const orientation = screen.orientation as ScreenOrientation & {
@@ -837,39 +688,32 @@ export default function Maquete3DModal({
 
   const handlePhoto3D = async () => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    if (!canvas || !renderer || !scene || !camera) return;
     setPhotoMsg('');
 
     try {
+      renderer.render(scene, camera);
       const dataUrl = canvas.toDataURL('image/png');
-      const fileName = 'tracolab-maquete-3d.png';
+      const fileName = `${slugifyFileName(project.nome, 'maquete')}-3d.png`;
+      const base64Data = dataUrl.split(',')[1] ?? '';
 
-      const { Capacitor } = await import('@capacitor/core');
-      if (Capacitor.isNativePlatform()) {
-        const [{ Filesystem, Directory }, { Share }] = await Promise.all([
-          import('@capacitor/filesystem'),
-          import('@capacitor/share'),
-        ]);
-        const base64Data = dataUrl.split(',')[1] ?? '';
-        const saved = await Filesystem.writeFile({
-          path: fileName,
-          data: base64Data,
-          directory: Directory.Cache,
-        });
-        await Share.share({
-          title: `TraçoLab 3D — ${project.nome}`,
-          text: 'Olha a maquete 3D que eu fiz no TraçoLab!',
-          url: saved.uri,
-          dialogTitle: 'Compartilhar foto 3D',
-        });
+      const shared = await shareNativeBase64File({
+        base64Data,
+        fileName,
+        title: `TraçoLab 3D — ${project.nome}`,
+        text: 'Olha a maquete 3D que eu fiz no TraçoLab!',
+        dialogTitle: 'Compartilhar foto 3D',
+      });
+      if (shared) {
         setPhotoMsg('Foto 3D compartilhada!');
+        window.setTimeout(() => setPhotoMsg(''), 2500);
         return;
       }
 
-      const link = document.createElement('a');
-      link.href = dataUrl;
-      link.download = fileName;
-      link.click();
+      downloadDataUrl(dataUrl, fileName);
       setPhotoMsg('Foto 3D salva no aparelho!');
       window.setTimeout(() => setPhotoMsg(''), 2500);
     } catch {
@@ -889,7 +733,10 @@ export default function Maquete3DModal({
   }, []);
 
   const handlePinchZoom = useCallback((deltaDistM: number) => {
-    camDistRef.current = Math.max(MIN_CAM_DIST, Math.min(MAX_CAM_DIST, camDistRef.current + deltaDistM));
+    camDistRef.current = Math.max(
+      MIN_CAM_DIST,
+      Math.min(MAX_CAM_DIST, camDistRef.current + deltaDistM),
+    );
   }, []);
 
   const handleJumpChange = useCallback((pressed: boolean) => {
@@ -937,7 +784,9 @@ export default function Maquete3DModal({
     st.y = 0;
     st.vy = 0;
     st.grounded = true;
-    setPlayerPose({ x: st.x, z: st.z, yaw: st.yaw });
+    const pose = { x: st.x, z: st.z, yaw: st.yaw };
+    lastEmittedPoseRef.current = pose;
+    setPlayerPose(pose);
   }, []);
 
   return (
@@ -976,17 +825,20 @@ export default function Maquete3DModal({
                 }}
                 aria-pressed={roofOpen}
                 aria-label="Opções de telhado"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
-                  backgroundColor: roofOpen || (roof.visible && roof.style !== 'nenhum')
-                    ? 'var(--primaria)'
-                    : 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
-                  borderColor: roofOpen || (roof.visible && roof.style !== 'nenhum')
-                    ? 'var(--primaria)'
-                    : 'var(--borda)',
-                  color: roofOpen || (roof.visible && roof.style !== 'nenhum')
-                    ? '#FFFFFF'
-                    : 'var(--primaria)',
+                  backgroundColor:
+                    roofOpen || (roof.visible && roof.style !== 'nenhum')
+                      ? 'var(--primaria)'
+                      : 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
+                  borderColor:
+                    roofOpen || (roof.visible && roof.style !== 'nenhum')
+                      ? 'var(--primaria)'
+                      : 'var(--borda)',
+                  color:
+                    roofOpen || (roof.visible && roof.style !== 'nenhum')
+                      ? '#FFFFFF'
+                      : 'var(--primaria)',
                 }}
               >
                 <Home className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1002,7 +854,7 @@ export default function Maquete3DModal({
                 }}
                 aria-pressed={sunOpen}
                 aria-label="Simulador de sol"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
                   backgroundColor: sunOpen
                     ? '#D95D39'
@@ -1019,13 +871,16 @@ export default function Maquete3DModal({
                 id="botao-deitar-3d"
                 type="button"
                 onClick={() => void handleRotateLandscape()}
-                aria-label="Tela cheia deitada"
-                title="Deitar tela"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                aria-pressed={isFullscreen}
+                aria-label={isFullscreen ? 'Sair da tela cheia deitada' : 'Tela cheia deitada'}
+                title={isFullscreen ? 'Sair da tela cheia' : 'Deitar tela'}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
-                  backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
-                  borderColor: 'var(--borda)',
-                  color: 'var(--texto)',
+                  backgroundColor: isFullscreen
+                    ? 'var(--primaria)'
+                    : 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
+                  borderColor: isFullscreen ? 'var(--primaria)' : 'var(--borda)',
+                  color: isFullscreen ? '#FFFFFF' : 'var(--texto)',
                 }}
               >
                 <Smartphone className="h-4 w-4 shrink-0 rotate-90" aria-hidden="true" />
@@ -1037,7 +892,7 @@ export default function Maquete3DModal({
                 type="button"
                 onClick={() => void handlePhoto3D()}
                 aria-label="Salvar foto 3D"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-2xl px-2.5 text-[11px] font-bold whitespace-nowrap shadow-sm transition active:scale-95"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl px-2.5 text-[11px] font-bold whitespace-nowrap shadow-sm transition active:scale-95"
                 style={{
                   backgroundColor: 'var(--terracota)',
                   color: '#FFFFFF',
@@ -1052,7 +907,7 @@ export default function Maquete3DModal({
           <button
             id="botao-fechar-3d"
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Voltar para a prancheta 2D"
             className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border shadow-sm backdrop-blur-md transition active:scale-95"
             style={{
@@ -1077,8 +932,8 @@ export default function Maquete3DModal({
               </p>
               <button
                 type="button"
-                onClick={onClose}
-                className="mt-4 w-full rounded-2xl py-2.5 text-xs font-bold"
+                onClick={handleClose}
+                className="mt-4 min-h-[44px] w-full rounded-2xl py-2.5 text-xs font-bold"
                 style={{ backgroundColor: 'var(--primaria)', color: '#FFFFFF' }}
               >
                 Voltar para a prancheta
@@ -1104,7 +959,7 @@ export default function Maquete3DModal({
         )}
       </div>
 
-      {/* HUD estilo Roblox/Fortnite ativo no modo Passear */}
+      {/* HUD estilo jogo ativo no modo Passear */}
       {!webglError && mode === 'passear' && (
         <WalkHud
           project={project}
@@ -1133,76 +988,7 @@ export default function Maquete3DModal({
           style={{ paddingBottom: 'max(0.6rem, env(safe-area-inset-bottom, 0px))' }}
         >
           <div className="pointer-events-auto mx-auto flex max-w-sm flex-col gap-2">
-            {roofOpen && (
-              <div className="card-papel flex flex-col gap-2 rounded-2xl p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold">Telhado da casa</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRoof({
-                        visible: !roof.visible,
-                        style: roof.style === 'nenhum' ? 'duas-aguas' : roof.style,
-                      })
-                    }
-                    className="rounded-xl px-3 py-1.5 text-[11px] font-bold active:scale-95"
-                    style={{
-                      backgroundColor: roof.visible && roof.style !== 'nenhum' ? 'var(--musgo)' : 'var(--bg-app)',
-                      color: roof.visible && roof.style !== 'nenhum' ? '#FFFFFF' : 'var(--texto)',
-                      border: '1px solid var(--borda)',
-                    }}
-                  >
-                    {roof.visible && roof.style !== 'nenhum' ? 'Ligado' : 'Desligado'}
-                  </button>
-                </div>
-
-                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-                  {ROOF_STYLES.map((st) => {
-                    const active = roof.style === st.id && (st.id === 'nenhum' ? !roof.visible : roof.visible);
-                    return (
-                      <button
-                        key={st.id}
-                        type="button"
-                        onClick={() =>
-                          setRoof({
-                            style: st.id,
-                            visible: st.id !== 'nenhum',
-                          })
-                        }
-                        className="shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap active:scale-95"
-                        style={{
-                          backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
-                          borderColor: active ? 'var(--primaria)' : 'var(--borda)',
-                          color: active ? '#FFFFFF' : 'var(--texto)',
-                        }}
-                      >
-                        {st.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-                  {ROOF_COLOR_SWATCHES.map((sw) => {
-                    const active = roof.color.toLowerCase() === sw.hex.toLowerCase();
-                    return (
-                      <button
-                        key={sw.id}
-                        type="button"
-                        aria-label={`Cor do telhado ${sw.label}`}
-                        title={sw.label}
-                        onClick={() => setRoof({ color: sw.hex, visible: true })}
-                        className="h-8 w-8 shrink-0 rounded-full border-2 active:scale-95"
-                        style={{
-                          backgroundColor: sw.hex,
-                          borderColor: active ? 'var(--terracota)' : 'rgba(0,0,0,0.2)',
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            {roofOpen && <RoofControlBar roof={roof} onChangeRoof={setRoof} />}
 
             {sunOpen && (
               <SunControlBar
@@ -1225,11 +1011,29 @@ export default function Maquete3DModal({
             >
               {(
                 [
-                  { id: 'maquete', label: 'Maquete', icon: Box },
-                  { id: 'meia-parede', label: 'Corte', icon: Layers },
-                  { id: 'passear', label: 'Passear', icon: Footprints },
+                  {
+                    id: 'maquete',
+                    label: 'Maquete',
+                    icon: Box,
+                    title: 'Visão externa da maquete inteira',
+                    ariaLabel: 'Modo maquete completa',
+                  },
+                  {
+                    id: 'meia-parede',
+                    label: 'Corte',
+                    icon: Layers,
+                    title: 'Ver por dentro (meia-parede)',
+                    ariaLabel: 'Modo corte (meia-parede para ver por dentro)',
+                  },
+                  {
+                    id: 'passear',
+                    label: 'Passear',
+                    icon: Footprints,
+                    title: 'Andar por dentro da casa',
+                    ariaLabel: 'Modo passear por dentro da casa',
+                  },
                 ] as const
-              ).map(({ id, label, icon: Icon }) => {
+              ).map(({ id, label, icon: Icon, title, ariaLabel }) => {
                 const active = mode === id;
                 return (
                   <button
@@ -1238,6 +1042,8 @@ export default function Maquete3DModal({
                     type="button"
                     onClick={() => handleModeChange(id)}
                     aria-pressed={active}
+                    aria-label={ariaLabel}
+                    title={title}
                     className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold whitespace-nowrap transition active:scale-95"
                     style={{
                       backgroundColor: active ? 'var(--primaria)' : 'transparent',

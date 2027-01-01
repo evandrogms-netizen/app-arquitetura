@@ -68,10 +68,15 @@ function cloneSnapshot(state: HistorySnapshot): HistorySnapshot {
 
 let autosaveTimer: number | null = null;
 
-function scheduleAutosave(getState: () => FloorplanState) {
+function cancelPendingAutosave() {
   if (autosaveTimer !== null) {
     window.clearTimeout(autosaveTimer);
+    autosaveTimer = null;
   }
+}
+
+function scheduleAutosave(getState: () => FloorplanState) {
+  cancelPendingAutosave();
   getState().setSaveStatus('salvando');
   autosaveTimer = window.setTimeout(async () => {
     autosaveTimer = null;
@@ -99,6 +104,8 @@ interface FloorplanState {
   heightCm: number;
   northAngleDeg: number;
   roof: RoofConfig;
+  driveFileId?: string;
+  lastSyncedAt?: string;
   walls: Wall[];
   openings: Opening[];
   rooms: Room[];
@@ -136,7 +143,6 @@ interface FloorplanState {
   addWall: (rawStart: Point, rawEnd: Point, thresholdCm?: number) => void;
   addRectangularRoom: (cornerA: Point, cornerB: Point) => void;
   deleteWall: (wallId: string) => void;
-  setWallColorForRoom: (roomId: string, color: string) => void;
 
   addOpeningOnWall: (wallId: string, offsetCm: number, type?: OpeningType) => Opening | null;
   flipOpening: (openingId: string) => void;
@@ -164,12 +170,7 @@ interface FloorplanState {
   createNewProject: (nome?: string) => void;
   openProject: (project: FloorplanProject) => void;
   openTemplateCopy: (template: FloorplanProject) => void;
-  createFromTemplate: (
-    nome: string,
-    larguraM: number,
-    comprimentoM: number,
-    origem: 'modelo' | 'missao',
-  ) => void;
+  applyRemoteProjectIfActive: (project: FloorplanProject) => void;
 }
 
 function makeProjectId() {
@@ -195,6 +196,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
     heightCm: DEFAULT_WALL_HEIGHT_CM,
     northAngleDeg: 0,
     roof: { ...DEFAULT_ROOF_CONFIG },
+    driveFileId: undefined,
+    lastSyncedAt: undefined,
     walls: [],
     openings: [],
     rooms: [],
@@ -365,21 +368,6 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         rooms: nextRooms,
         selectedWallId: null,
       });
-      scheduleAutosave(get);
-    },
-
-    setWallColorForRoom: (roomId, color) => {
-      const s = get();
-      const room = s.rooms.find((r) => r.id === roomId);
-      if (!room) return;
-      const history = pushHistory();
-      const nextRooms = s.rooms.map((r) =>
-        r.id === roomId ? { ...r, wallColor: color } : r,
-      );
-      const nextWalls = s.walls.map((w) =>
-        wallTouchesRoom(w, room) ? { ...w, color } : w,
-      );
-      set({ ...history, rooms: nextRooms, walls: nextWalls });
       scheduleAutosave(get);
     },
 
@@ -671,6 +659,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         future: [currentSnap, ...s.future].slice(0, MAX_HISTORY),
         selectedOpeningId: null,
         selectedWallId: null,
+        selectedRoomId: null,
         selectedFurnitureId: null,
       });
       scheduleAutosave(get);
@@ -688,6 +677,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         future: nextFuture,
         selectedOpeningId: null,
         selectedWallId: null,
+        selectedRoomId: null,
         selectedFurnitureId: null,
       });
       scheduleAutosave(get);
@@ -708,6 +698,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
               heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
               northAngleDeg: project.northAngleDeg ?? 0,
               roof: project.roof ?? { ...DEFAULT_ROOF_CONFIG },
+              driveFileId: project.driveFileId,
+              lastSyncedAt: project.lastSyncedAt,
               walls: project.walls,
               openings: project.openings,
               rooms: project.rooms,
@@ -740,6 +732,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         heightCm: s.heightCm,
         northAngleDeg: s.northAngleDeg,
         roof: s.roof,
+        driveFileId: s.driveFileId,
+        lastSyncedAt: s.lastSyncedAt,
         walls: s.walls,
         openings: s.openings,
         rooms: s.rooms,
@@ -761,6 +755,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
     },
 
     createNewProject: (nome = 'Nova prancheta') => {
+      cancelPendingAutosave();
       const now = new Date().toISOString();
       const id = makeProjectId();
       set({
@@ -769,7 +764,10 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         criadoEm: now,
         origem: 'livre',
         heightCm: DEFAULT_WALL_HEIGHT_CM,
+        northAngleDeg: 0,
         roof: { ...DEFAULT_ROOF_CONFIG },
+        driveFileId: undefined,
+        lastSyncedAt: undefined,
         walls: [],
         openings: [],
         rooms: [],
@@ -782,11 +780,13 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedFurnitureId: null,
         activeTool: 'parede',
         saveStatus: 'pronto',
+        lastSavedAt: null,
       });
       void get().saveNow();
     },
 
     openProject: (project) => {
+      cancelPendingAutosave();
       set({
         projectId: project.id,
         nome: project.nome,
@@ -794,7 +794,9 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         origem: project.origem,
         heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
         northAngleDeg: project.northAngleDeg ?? 0,
-        roof: project.roof ?? { ...DEFAULT_ROOF_CONFIG },
+        roof: project.roof ? { ...project.roof } : { ...DEFAULT_ROOF_CONFIG },
+        driveFileId: project.driveFileId,
+        lastSyncedAt: project.lastSyncedAt,
         walls: project.walls ?? [],
         openings: project.openings ?? [],
         rooms: project.rooms ?? [],
@@ -808,10 +810,11 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         saveStatus: 'salvo',
         lastSavedAt: project.atualizadoEm,
       });
-      void salvarUltimoProjetoId(project.id);
+      void salvarUltimoProjetoId(project.id).catch(() => {});
     },
 
     openTemplateCopy: (template) => {
+      cancelPendingAutosave();
       const now = new Date().toISOString();
       const id = makeProjectId();
       set({
@@ -820,6 +823,10 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         criadoEm: now,
         origem: 'modelo',
         heightCm: template.heightCm,
+        northAngleDeg: template.northAngleDeg ?? 0,
+        roof: template.roof ? { ...template.roof } : { ...DEFAULT_ROOF_CONFIG },
+        driveFileId: undefined,
+        lastSyncedAt: undefined,
         walls: template.walls.map((w) => ({
           ...w,
           start: { ...w.start },
@@ -838,37 +845,49 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedRoomId: null,
         selectedFurnitureId: null,
         activeTool: 'mover',
+        saveStatus: 'pronto',
+        lastSavedAt: null,
       });
       void get().saveNow();
     },
 
-    createFromTemplate: (nome, larguraM, comprimentoM, origem) => {
-      const widthCm = Math.round(larguraM * 100);
-      const lengthCm = Math.round(comprimentoM * 100);
-      const walls = buildRectangularWalls(widthCm, lengthCm, 0, 0, '#2B2D2F');
-      const rooms = detectRooms(walls);
-      const now = new Date().toISOString();
-      const id = makeProjectId();
+    applyRemoteProjectIfActive: (project) => {
+      const s = get();
+      if (s.projectId !== project.id) return;
 
-      set({
-        projectId: id,
-        nome,
-        criadoEm: now,
-        origem,
-        heightCm: DEFAULT_WALL_HEIGHT_CM,
-        walls,
-        openings: [],
-        rooms,
-        furniture: [],
-        past: [],
-        future: [],
-        selectedWallId: null,
-        selectedOpeningId: null,
-        selectedRoomId: null,
-        selectedFurnitureId: null,
-        activeTool: 'parede',
-      });
-      void get().saveNow();
+      const remoteTime = Date.parse(project.atualizadoEm) || 0;
+      const localTime = Date.parse(s.lastSavedAt ?? '') || 0;
+
+      if (remoteTime > localTime) {
+        cancelPendingAutosave();
+        set({
+          nome: project.nome,
+          criadoEm: project.criadoEm,
+          origem: project.origem,
+          heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
+          northAngleDeg: project.northAngleDeg ?? 0,
+          roof: project.roof ? { ...project.roof } : { ...DEFAULT_ROOF_CONFIG },
+          driveFileId: project.driveFileId,
+          lastSyncedAt: project.lastSyncedAt,
+          walls: project.walls ?? [],
+          openings: project.openings ?? [],
+          rooms: project.rooms ?? [],
+          furniture: project.furniture ?? [],
+          past: [],
+          future: [],
+          selectedWallId: null,
+          selectedOpeningId: null,
+          selectedRoomId: null,
+          selectedFurnitureId: null,
+          saveStatus: 'salvo',
+          lastSavedAt: project.atualizadoEm,
+        });
+      } else {
+        set({
+          driveFileId: project.driveFileId ?? s.driveFileId,
+          lastSyncedAt: project.lastSyncedAt ?? s.lastSyncedAt,
+        });
+      }
     },
   };
 });

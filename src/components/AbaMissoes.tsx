@@ -136,7 +136,7 @@ export function AbaMissoes() {
                     className="numero-medida mt-1 text-[11px] font-medium"
                     style={{ color: 'var(--texto-suave)' }}
                   >
-                    {missao.criteria.length} itens no checklist
+                    {missao.criteria.length} na lista de itens
                   </p>
                 </div>
 

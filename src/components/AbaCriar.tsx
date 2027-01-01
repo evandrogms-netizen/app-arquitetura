@@ -30,8 +30,13 @@ import {
 import { FurnitureDrawer } from '../features/canvas/FurnitureDrawer';
 import { MoreToolsDrawer } from '../features/canvas/MoreToolsDrawer';
 import { ArchitectReviewDrawer } from '../features/canvas/ArchitectReviewDrawer';
-import { PrintSheetModal } from '../features/canvas/PrintSheetModal';
 import { QuickMeasuresDrawer } from '../features/canvas/QuickMeasuresDrawer';
+
+const PrintSheetModal = lazy(() =>
+  import('../features/canvas/PrintSheetModal').then((m) => ({
+    default: m.PrintSheetModal,
+  })),
+);
 import { MissionPill } from '../features/canvas/MissionPill';
 import { SunControlBar } from '../features/sun/SunControlBar';
 import { formatAreaM2, getFloorplanBounds } from '../features/canvas/geometry';
@@ -217,6 +222,18 @@ export function AbaCriar() {
     setWallDrawMode('comodo');
   };
 
+  useEffect(() => {
+    if (!newSheetModalOpen && !renameModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNewSheetModalOpen(false);
+        setRenameModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [newSheetModalOpen, renameModalOpen]);
+
   const handleOpenRename = () => {
     setRenameDraft(nome);
     setRenameModalOpen(true);
@@ -225,9 +242,8 @@ export function AbaCriar() {
   const handleSaveRename = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = renameDraft.trim();
-    if (cleaned) {
-      setNome(cleaned);
-    }
+    if (!cleaned) return;
+    setNome(cleaned);
     setRenameModalOpen(false);
   };
 
@@ -269,7 +285,7 @@ export function AbaCriar() {
               type="button"
               onClick={handleOpenRename}
               aria-label={`Renomear projeto ${nome}`}
-              className="pointer-events-auto flex min-h-[42px] min-w-0 flex-1 items-center gap-1.5 rounded-2xl border px-3 shadow-sm backdrop-blur-md transition active:scale-[0.99]"
+              className="pointer-events-auto flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-2xl border px-3 shadow-sm backdrop-blur-md transition active:scale-[0.99]"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 92%, transparent)',
                 borderColor: 'var(--borda)',
@@ -294,7 +310,11 @@ export function AbaCriar() {
                   className="shrink-0 text-[10px] font-semibold"
                   style={{ color: 'var(--texto-suave)' }}
                 >
-                  {saveStatus === 'salvando' ? '...' : 'Salvo'}
+                  {saveStatus === 'salvando'
+                    ? 'Salvando...'
+                    : saveStatus === 'salvo'
+                      ? 'Salvo'
+                      : 'Pronto'}
                 </span>
               )}
             </button>
@@ -306,7 +326,7 @@ export function AbaCriar() {
               onClick={undo}
               disabled={pastCount === 0}
               aria-label="Desfazer última ação"
-              className="pointer-events-auto inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-2xl border shadow-sm backdrop-blur-md transition active:scale-95 disabled:opacity-40"
+              className="pointer-events-auto inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border shadow-sm backdrop-blur-md transition active:scale-95 disabled:opacity-40"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 92%, transparent)',
                 borderColor: 'var(--borda)',
@@ -323,7 +343,7 @@ export function AbaCriar() {
               onClick={redo}
               disabled={futureCount === 0}
               aria-label="Refazer ação"
-              className="pointer-events-auto inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-2xl border shadow-sm backdrop-blur-md transition active:scale-95 disabled:opacity-40"
+              className="pointer-events-auto inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border shadow-sm backdrop-blur-md transition active:scale-95 disabled:opacity-40"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 92%, transparent)',
                 borderColor: 'var(--borda)',
@@ -345,7 +365,7 @@ export function AbaCriar() {
                 }
               }}
               aria-label="Ver maquete em 3D"
-              className="pointer-events-auto inline-flex h-[42px] shrink-0 items-center gap-1 rounded-2xl border px-3 text-xs font-bold shadow-sm transition active:scale-95"
+              className="pointer-events-auto inline-flex h-11 shrink-0 items-center gap-1 rounded-2xl border px-3 text-xs font-bold shadow-sm transition active:scale-95"
               style={{
                 backgroundColor: 'var(--primaria)',
                 borderColor: 'var(--primaria)',
@@ -363,7 +383,7 @@ export function AbaCriar() {
               onClick={() => setMoreOpen(true)}
               aria-expanded={moreOpen}
               aria-label="Abrir mais opções"
-              className="pointer-events-auto inline-flex h-[42px] shrink-0 items-center justify-center gap-1 rounded-2xl border px-2.5 text-xs font-bold shadow-sm backdrop-blur-md transition active:scale-95"
+              className="pointer-events-auto inline-flex h-11 shrink-0 items-center justify-center gap-1 rounded-2xl border px-2.5 text-xs font-bold shadow-sm backdrop-blur-md transition active:scale-95"
               style={{
                 backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 92%, transparent)',
                 borderColor: 'var(--borda)',
@@ -408,7 +428,7 @@ export function AbaCriar() {
           {/* Dica inicial não-intrusiva (apenas se prancheta vazia e sem projetos salvos) */}
           {walls.length === 0 && projetos.length === 0 && !hintDismissed && (
             <div
-              className="pointer-events-auto card-papel mr-12 flex items-center justify-between gap-2 rounded-2xl p-2.5"
+              className="pointer-events-auto card-papel mr-14 flex items-center justify-between gap-2 rounded-2xl p-2.5"
               role="status"
             >
               <div className="min-w-0 flex-1">
@@ -418,11 +438,10 @@ export function AbaCriar() {
                 <button
                   type="button"
                   onClick={() => setAbaAtiva('projetos')}
-                  className="mt-1.5 inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold"
+                  className="mt-1.5 inline-flex min-h-[44px] items-center gap-1 rounded-xl px-3 py-2 text-[11px] font-bold"
                   style={{
                     backgroundColor: 'var(--primaria-suave)',
                     color: 'var(--primaria)',
-                    minBlockSize: '32px',
                   }}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
@@ -433,7 +452,7 @@ export function AbaCriar() {
                 type="button"
                 onClick={dismissHint}
                 aria-label="Fechar dica"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
                 style={{ color: 'var(--texto-suave)' }}
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -447,7 +466,7 @@ export function AbaCriar() {
       <div
         className="pointer-events-auto fixed right-2.5 z-10 flex flex-col gap-1 rounded-2xl border p-1 shadow-sm backdrop-blur-md"
         style={{
-          top: 'calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 52px)',
+          top: 'calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 54px)',
           backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 82%, transparent)',
           borderColor: 'var(--borda)',
         }}
@@ -457,7 +476,7 @@ export function AbaCriar() {
           type="button"
           onClick={() => viewportRef.current?.zoomIn()}
           aria-label="Aproximar zoom"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-xl active:scale-95"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl active:scale-95"
           style={{ color: 'var(--texto)' }}
         >
           <ZoomIn className="h-4 w-4" aria-hidden="true" />
@@ -466,7 +485,7 @@ export function AbaCriar() {
           type="button"
           onClick={() => viewportRef.current?.zoomOut()}
           aria-label="Afastar zoom"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-xl active:scale-95"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl active:scale-95"
           style={{ color: 'var(--texto)' }}
         >
           <ZoomOut className="h-4 w-4" aria-hidden="true" />
@@ -475,7 +494,7 @@ export function AbaCriar() {
           type="button"
           onClick={() => viewportRef.current?.recenter()}
           aria-label="Centralizar desenho"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-xl active:scale-95"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl active:scale-95"
           style={{ color: 'var(--primaria)' }}
         >
           <Crosshair className="h-4 w-4" aria-hidden="true" />
@@ -491,6 +510,7 @@ export function AbaCriar() {
           {selectedFurniture && (
             <div className="pointer-events-auto">
               <FurnitureContextBar
+                key={selectedFurniture.id}
                 item={selectedFurniture}
                 onRotate={() => rotateFurniture90(selectedFurniture.id)}
                 onChangeColor={(c) => updateFurnitureColor(selectedFurniture.id, c)}
@@ -548,7 +568,7 @@ export function AbaCriar() {
                   type="button"
                   onClick={() => setWallDrawMode('comodo')}
                   aria-pressed={wallDrawMode === 'comodo'}
-                  className="min-h-[40px] rounded-xl px-2.5 text-xs font-bold transition active:scale-95"
+                  className="min-h-[44px] rounded-xl px-2.5 text-xs font-bold transition active:scale-95"
                   style={{
                     backgroundColor:
                       wallDrawMode === 'comodo' ? 'var(--primaria)' : 'var(--bg-app)',
@@ -565,7 +585,7 @@ export function AbaCriar() {
                   type="button"
                   onClick={() => setWallDrawMode('livre')}
                   aria-pressed={wallDrawMode === 'livre'}
-                  className="min-h-[40px] rounded-xl px-2.5 text-xs font-bold transition active:scale-95"
+                  className="min-h-[44px] rounded-xl px-2.5 text-xs font-bold transition active:scale-95"
                   style={{
                     backgroundColor:
                       wallDrawMode === 'livre' ? 'var(--primaria)' : 'var(--bg-app)',
@@ -612,7 +632,7 @@ export function AbaCriar() {
                         }
                       }}
                       aria-pressed={active}
-                      className="min-h-[38px] rounded-xl px-2 text-xs font-bold transition active:scale-95"
+                      className="min-h-[44px] rounded-xl px-2 text-xs font-bold transition active:scale-95"
                       style={{
                         backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
                         color: active ? 'var(--primaria-texto)' : 'var(--texto)',
@@ -634,12 +654,11 @@ export function AbaCriar() {
                       type="button"
                       onClick={() => setOpeningPlacementType(item.id)}
                       aria-pressed={active}
-                      className="shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition active:scale-95"
+                      className="min-h-[44px] shrink-0 rounded-lg border px-3 py-1.5 text-[11px] font-bold whitespace-nowrap transition active:scale-95"
                       style={{
                         backgroundColor: active ? 'var(--primaria-suave)' : 'var(--bg-app)',
                         borderColor: active ? 'var(--primaria)' : 'var(--borda)',
                         color: active ? 'var(--primaria)' : 'var(--texto)',
-                        minBlockSize: '34px',
                       }}
                     >
                       {item.shortLabel}
@@ -656,7 +675,7 @@ export function AbaCriar() {
                   <button
                     type="button"
                     onClick={goCreateRoom}
-                    className="shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                    className="min-h-[44px] shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-bold"
                     style={{
                       backgroundColor: 'var(--terracota)',
                       color: '#FFFFFF',
@@ -692,7 +711,7 @@ export function AbaCriar() {
                   <button
                     type="button"
                     onClick={goCreateRoom}
-                    className="shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                    className="min-h-[44px] shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-bold"
                     style={{
                       backgroundColor: 'var(--terracota)',
                       color: '#FFFFFF',
@@ -833,7 +852,10 @@ export function AbaCriar() {
       {/* Modal confiável de confirmação para Nova folha em branco */}
       <AnimatePresence>
         {newSheetModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-5">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-5"
+            style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))' }}
+          >
             <motion.button
               type="button"
               initial={{ opacity: 0 }}
@@ -850,7 +872,7 @@ export function AbaCriar() {
               initial={{ scale: 0.94, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.94, opacity: 0 }}
-              className="card-papel relative z-10 w-full max-w-sm rounded-3xl p-5"
+              className="card-papel relative z-10 max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-3xl p-5"
             >
               <h2 id="titulo-nova-folha" className="text-base font-bold">
                 Começar folha em branco?
@@ -896,7 +918,10 @@ export function AbaCriar() {
       {/* Modal rápido para renomear o projeto */}
       <AnimatePresence>
         {renameModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-5">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-5"
+            style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))' }}
+          >
             <motion.button
               type="button"
               initial={{ opacity: 0 }}
@@ -914,7 +939,7 @@ export function AbaCriar() {
               initial={{ scale: 0.94, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.94, opacity: 0 }}
-              className="card-papel relative z-10 w-full max-w-sm rounded-3xl p-5"
+              className="card-papel relative z-10 max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-3xl p-5"
             >
               <h2 id="titulo-renomear" className="text-base font-bold">
                 Nome da planta
@@ -936,6 +961,11 @@ export function AbaCriar() {
                   color: 'var(--texto)',
                 }}
               />
+              {!renameDraft.trim() && (
+                <p className="mt-1.5 text-[11px] font-medium" style={{ color: 'var(--terracota)' }}>
+                  Digite um nome para salvar a planta.
+                </p>
+              )}
               <div className="mt-4 grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -951,7 +981,8 @@ export function AbaCriar() {
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[48px] rounded-2xl px-3 text-xs font-bold active:scale-95"
+                  disabled={!renameDraft.trim()}
+                  className="min-h-[48px] rounded-2xl px-3 text-xs font-bold active:scale-95 disabled:opacity-50"
                   style={{
                     backgroundColor: 'var(--primaria)',
                     color: 'var(--primaria-texto)',
@@ -982,13 +1013,17 @@ export function AbaCriar() {
         result={reviewResult}
       />
 
-      {/* Modal de Prancha Pronta (PNG / PDF A4 / GIF / Compartilhar) */}
-      <PrintSheetModal
-        open={printOpen}
-        onClose={() => setPrintOpen(false)}
-        project={currentProject}
-        authorName={apelido}
-      />
+      {/* Modal de Prancha Pronta (PNG / PDF A4 / GIF / Compartilhar) carregado sob demanda */}
+      {printOpen && (
+        <Suspense fallback={null}>
+          <PrintSheetModal
+            open={printOpen}
+            onClose={() => setPrintOpen(false)}
+            project={currentProject}
+            authorName={apelido}
+          />
+        </Suspense>
+      )}
 
       {/* Gaveta rápida da Cola de Medidas (?) */}
       <QuickMeasuresDrawer

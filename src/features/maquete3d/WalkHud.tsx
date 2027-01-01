@@ -73,6 +73,7 @@ export function WalkHud({
   const lookPointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const lastPinchDist = useRef<number | null>(null);
   const keysRef = useRef<Set<string>>(new Set());
+  const shiftActivatedRunRef = useRef(false);
 
   const runningRef = useRef(running);
   const callbacksRef = useRef({
@@ -110,10 +111,14 @@ export function WalkHud({
   // Suporte completo no PC: WASD / Setas + Shift + Espaço + Q/C (descer ao voar)
   useEffect(() => {
     const isInputFocused = (target: EventTarget | null) =>
-      target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable);
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isInputFocused(e.target)) return;
+      if (e.repeat) return;
       if (
         e.code === 'ArrowUp' ||
         e.code === 'ArrowDown' ||
@@ -128,6 +133,7 @@ export function WalkHud({
       if (e.code === 'Space') callbacksRef.current.onJumpChange(true);
       if (e.code === 'KeyQ' || e.code === 'KeyC') callbacksRef.current.onDescendChange(true);
       if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !runningRef.current) {
+        shiftActivatedRunRef.current = true;
         callbacksRef.current.onToggleRun();
       }
     };
@@ -137,14 +143,27 @@ export function WalkHud({
       syncMove(keysRef.current);
       if (e.code === 'Space') callbacksRef.current.onJumpChange(false);
       if (e.code === 'KeyQ' || e.code === 'KeyC') callbacksRef.current.onDescendChange(false);
-      if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && runningRef.current) {
-        callbacksRef.current.onToggleRun();
+      if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && shiftActivatedRunRef.current) {
+        shiftActivatedRunRef.current = false;
+        if (runningRef.current) {
+          callbacksRef.current.onToggleRun();
+        }
       }
     };
 
     const handleBlur = () => {
       keysRef.current.clear();
+      joyPointerId.current = null;
       joyMoveRef.current = { x: 0, y: 0 };
+      setJoyVisual({ active: false, originX: 0, originY: 0, dx: 0, dy: 0 });
+      lookPointers.current.clear();
+      lastPinchDist.current = null;
+      if (shiftActivatedRunRef.current) {
+        shiftActivatedRunRef.current = false;
+        if (runningRef.current) {
+          callbacksRef.current.onToggleRun();
+        }
+      }
       callbacksRef.current.onMoveInput(0, 0);
       callbacksRef.current.onJumpChange(false);
       callbacksRef.current.onDescendChange(false);
@@ -175,6 +194,37 @@ export function WalkHud({
     };
   }, [project.walls]);
 
+  const strokeW = Math.max(10, Math.max(miniMap.width, miniMap.height) * 0.02);
+  const dotR = Math.max(24, Math.max(miniMap.width, miniMap.height) * 0.045);
+
+  // Camada estática do mini-mapa memoizada para não reconstruir polígonos a cada quadro
+  const staticMiniMapLayer = useMemo(
+    () => (
+      <>
+        {project.rooms.map((r) => (
+          <polygon
+            key={r.id}
+            points={r.polygon.map((p) => `${p.x},${p.y}`).join(' ')}
+            fill={isDark ? 'rgba(104, 176, 216, 0.16)' : 'rgba(29, 78, 107, 0.1)'}
+          />
+        ))}
+        {project.walls.map((w) => (
+          <line
+            key={w.id}
+            x1={w.start.x}
+            y1={w.start.y}
+            x2={w.end.x}
+            y2={w.end.y}
+            stroke={isDark ? '#DCE6EE' : '#2B2D2F'}
+            strokeWidth={strokeW}
+            strokeLinecap="round"
+          />
+        ))}
+      </>
+    ),
+    [isDark, project.rooms, project.walls, strokeW],
+  );
+
   const playerCmX = centerCm.x + playerPose.x * 100;
   const playerCmY = centerCm.y + playerPose.z * 100;
   const coneLen = Math.max(miniMap.width, miniMap.height) * 0.18;
@@ -188,8 +238,6 @@ export function WalkHud({
     `${playerCmX + fx * coneLen + rx * coneHalfW},${playerCmY + fy * coneLen + ry * coneHalfW}`,
     `${playerCmX + fx * coneLen - rx * coneHalfW},${playerCmY + fy * coneLen - ry * coneHalfW}`,
   ].join(' ');
-  const strokeW = Math.max(10, Math.max(miniMap.width, miniMap.height) * 0.02);
-  const dotR = Math.max(24, Math.max(miniMap.width, miniMap.height) * 0.045);
 
   // Handlers do Joystick flutuante (metade esquerda)
   const onJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -237,13 +285,20 @@ export function WalkHud({
     setJoyVisual((prev) => ({ ...prev, active: false, dx: 0, dy: 0 }));
   };
 
-  // Handlers de olhar 360° e pinça de zoom (metade direita)
+  const computeTwoPointerDist = () => {
+    const iter = lookPointers.current.values();
+    const a = iter.next().value;
+    const b = iter.next().value;
+    if (!a || !b) return null;
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+
+  // Handlers de olhar 360° e pinça para aproximar/afastar (metade direita)
   const onLookDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     lookPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (lookPointers.current.size === 2) {
-      const pts = [...lookPointers.current.values()];
-      lastPinchDist.current = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      lastPinchDist.current = computeTwoPointerDist();
     }
   };
 
@@ -254,9 +309,8 @@ export function WalkHud({
     lookPointers.current.set(e.pointerId, next);
 
     if (lookPointers.current.size >= 2) {
-      const pts = [...lookPointers.current.values()];
-      const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      if (lastPinchDist.current !== null) {
+      const d = computeTwoPointerDist();
+      if (d !== null && lastPinchDist.current !== null) {
         const diff = lastPinchDist.current - d;
         onPinchZoom(diff * 0.012);
       }
@@ -270,7 +324,9 @@ export function WalkHud({
 
   const onLookUp = (e: React.PointerEvent<HTMLDivElement>) => {
     lookPointers.current.delete(e.pointerId);
-    if (lookPointers.current.size < 2) {
+    if (lookPointers.current.size === 2) {
+      lastPinchDist.current = computeTwoPointerDist();
+    } else if (lookPointers.current.size < 2) {
       lastPinchDist.current = null;
     }
   };
@@ -279,8 +335,12 @@ export function WalkHud({
     <div className="pointer-events-none fixed inset-0 z-10 select-none">
       {/* Metade esquerda: Joystick flutuante dinâmico */}
       <div
-        className="pointer-events-auto absolute top-14 bottom-20 left-0 w-1/2"
-        style={{ touchAction: 'none' }}
+        className="pointer-events-auto absolute left-0 w-1/2"
+        style={{
+          touchAction: 'none',
+          top: 'max(3.5rem, calc(env(safe-area-inset-top, 0px) + 3.25rem))',
+          bottom: 'max(5rem, calc(env(safe-area-inset-bottom, 0px) + 4.5rem))',
+        }}
         onPointerDown={onJoyDown}
         onPointerMove={onJoyMove}
         onPointerUp={onJoyUp}
@@ -288,10 +348,14 @@ export function WalkHud({
         aria-label="Controle para andar"
       />
 
-      {/* Metade direita: Olhar 360° e pinça de zoom */}
+      {/* Metade direita: Olhar 360° e pinça para aproximar */}
       <div
-        className="pointer-events-auto absolute top-14 right-0 bottom-20 w-1/2"
-        style={{ touchAction: 'none' }}
+        className="pointer-events-auto absolute right-0 w-1/2"
+        style={{
+          touchAction: 'none',
+          top: 'max(3.5rem, calc(env(safe-area-inset-top, 0px) + 3.25rem))',
+          bottom: 'max(5rem, calc(env(safe-area-inset-bottom, 0px) + 4.5rem))',
+        }}
         onPointerDown={onLookDown}
         onPointerMove={onLookMove}
         onPointerUp={onLookUp}
@@ -327,8 +391,10 @@ export function WalkHud({
       {/* Guia discreto no lado esquerdo quando parado */}
       {!joyVisual.active && (
         <div
-          className="pointer-events-none fixed bottom-24 left-4 z-20 flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed opacity-55"
+          className="pointer-events-none fixed z-20 flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed opacity-55"
           style={{
+            left: 'max(1rem, calc(env(safe-area-inset-left, 0px) + 0.75rem))',
+            bottom: 'max(5.5rem, calc(env(safe-area-inset-bottom, 0px) + 5rem))',
             borderColor: isDark ? '#DCE6EE' : '#1D4E6B',
             backgroundColor: isDark ? 'rgba(19,41,61,0.35)' : 'rgba(255,255,255,0.35)',
           }}
@@ -340,10 +406,13 @@ export function WalkHud({
         </div>
       )}
 
-      {/* Mini-mapa 2D interativo no canto superior esquerdo (toque para teleportar!) */}
+      {/* Mini-mapa 2D interativo no canto superior esquerdo (toque para ir direto!) */}
       <div
-        className="pointer-events-auto fixed left-3 z-20 flex flex-col items-start gap-1.5"
-        style={{ top: 'max(4rem, calc(env(safe-area-inset-top, 0px) + 3.5rem))' }}
+        className="pointer-events-auto fixed z-20 flex flex-col items-start gap-1.5"
+        style={{
+          top: 'max(4rem, calc(env(safe-area-inset-top, 0px) + 3.5rem))',
+          left: 'max(0.75rem, env(safe-area-inset-left, 0px))',
+        }}
       >
         <button
           id="botao-minimapa-3d"
@@ -365,25 +434,7 @@ export function WalkHud({
             className="h-full w-full"
             aria-hidden="true"
           >
-            {project.rooms.map((r) => (
-              <polygon
-                key={r.id}
-                points={r.polygon.map((p) => `${p.x},${p.y}`).join(' ')}
-                fill={isDark ? 'rgba(104, 176, 216, 0.16)' : 'rgba(29, 78, 107, 0.1)'}
-              />
-            ))}
-            {project.walls.map((w) => (
-              <line
-                key={w.id}
-                x1={w.start.x}
-                y1={w.start.y}
-                x2={w.end.x}
-                y2={w.end.y}
-                stroke={isDark ? '#DCE6EE' : '#2B2D2F'}
-                strokeWidth={strokeW}
-                strokeLinecap="round"
-              />
-            ))}
+            {staticMiniMapLayer}
             <polygon points={conePoints} fill="rgba(29, 134, 200, 0.48)" />
             <circle
               cx={playerCmX}
@@ -398,7 +449,7 @@ export function WalkHud({
 
         {mapOpen && project.rooms.length > 0 && (
           <div
-            className="card-papel flex max-h-48 max-w-[200px] flex-col gap-1 overflow-y-auto rounded-2xl p-2 shadow-lg"
+            className="card-papel flex max-h-[42dvh] max-w-[200px] flex-col gap-1 overflow-y-auto rounded-2xl p-2 shadow-lg"
             style={{
               backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 95%, transparent)',
             }}
@@ -415,7 +466,7 @@ export function WalkHud({
                   onTeleport(toWorld3D(c, centerCm));
                   setMapOpen(false);
                 }}
-                className="flex min-h-[38px] items-center gap-1.5 rounded-xl px-2 py-1 text-left text-xs font-bold transition active:scale-95"
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-xs font-bold transition active:scale-95"
                 style={{
                   backgroundColor: 'var(--bg-app)',
                   color: 'var(--texto)',
@@ -431,8 +482,11 @@ export function WalkHud({
 
       {/* Botões de ação estilo jogo (canto inferior direito, >= 44px) */}
       <div
-        className="pointer-events-auto fixed right-3 z-20 flex flex-col items-end gap-2"
-        style={{ bottom: 'max(5.2rem, calc(env(safe-area-inset-bottom, 0px) + 4.8rem))' }}
+        className="pointer-events-auto fixed z-20 flex flex-col items-end gap-2"
+        style={{
+          bottom: 'max(5.2rem, calc(env(safe-area-inset-bottom, 0px) + 4.8rem))',
+          right: 'max(0.75rem, env(safe-area-inset-right, 0px))',
+        }}
       >
         <div className="flex items-center gap-1.5">
           <button
@@ -497,9 +551,11 @@ export function WalkHud({
             <button
               id="botao-descer-3d"
               type="button"
-              onPointerDown={() => onDescendChange(true)}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                onDescendChange(true);
+              }}
               onPointerUp={() => onDescendChange(false)}
-              onPointerLeave={() => onDescendChange(false)}
               onPointerCancel={() => onDescendChange(false)}
               aria-label="Descer"
               className="flex h-12 w-12 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition active:scale-95"
@@ -517,9 +573,11 @@ export function WalkHud({
           <button
             id="botao-pular-3d"
             type="button"
-            onPointerDown={() => onJumpChange(true)}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              onJumpChange(true);
+            }}
             onPointerUp={() => onJumpChange(false)}
-            onPointerLeave={() => onJumpChange(false)}
             onPointerCancel={() => onJumpChange(false)}
             aria-label={flying ? 'Subir' : 'Pular'}
             className="flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 text-[10px] font-bold shadow-lg transition active:scale-95"
@@ -537,13 +595,14 @@ export function WalkHud({
       </div>
 
       {/* Dica curtinha e discreta (oculta em paisagem muito baixa) */}
-      <div className="pointer-events-none fixed bottom-20 left-1/2 z-10 hidden -translate-x-1/2 rounded-full px-3 py-1 text-[10px] font-semibold opacity-80 sm:block"
+      <div
+        className="pointer-events-none fixed bottom-20 left-1/2 z-10 hidden -translate-x-1/2 rounded-full px-3 py-1 text-[10px] font-semibold opacity-80 sm:block"
         style={{
           backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 80%, transparent)',
           color: 'var(--texto-suave)',
         }}
       >
-        Esquerda: andar · Direita: olhar 360° · Pinça: zoom
+        Esquerda: andar · Direita: olhar 360° · Pinça: aproximar
       </div>
     </div>
   );

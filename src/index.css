@@ -3,15 +3,6 @@
 @theme {
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-
-  --color-papel: #F7F4ED;
-  --color-papel-card: #FFFFFF;
-  --color-papel-borda: #E2DDD2;
-  --color-grafite: #2B2D2F;
-  --color-azul-planta: #1D4E6B;
-  --color-terracota: #D95D39;
-  --color-musgo: #3E7B5B;
-  --color-blueprint-escuro: #13293D;
 }
 
 :root {
@@ -33,8 +24,6 @@
   --terracota-suave: rgba(217, 93, 57, 0.12);
   --musgo: #3E7B5B;
   --musgo-suave: rgba(62, 123, 91, 0.12);
-  --grade-ponto: rgba(29, 78, 107, 0.16);
-  --grade-linha: rgba(29, 78, 107, 0.08);
   --sombra-card: 0 1px 2px rgba(43, 45, 47, 0.05), 0 4px 14px rgba(43, 45, 47, 0.04);
   --sombra-barra: 0 -4px 20px rgba(43, 45, 47, 0.06);
   --target-size: 44px;
@@ -65,8 +54,6 @@
   --terracota-suave: rgba(236, 125, 92, 0.2);
   --musgo: #69B38B;
   --musgo-suave: rgba(105, 179, 139, 0.18);
-  --grade-ponto: rgba(226, 238, 248, 0.22);
-  --grade-linha: rgba(226, 238, 248, 0.09);
   --sombra-card: 0 2px 10px rgba(5, 15, 25, 0.28);
   --sombra-barra: 0 -4px 20px rgba(5, 15, 25, 0.35);
 }
@@ -99,16 +86,6 @@ p, li {
 .numero-medida {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-}
-
-.superficie-prancheta {
-  background-color: var(--bg-prancheta);
-  background-image:
-    radial-gradient(circle, var(--grade-ponto) 1px, transparent 1px),
-    linear-gradient(to right, var(--grade-linha) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grade-linha) 1px, transparent 1px);
-  background-size: 24px 24px, 48px 48px, 48px 48px;
-  background-position: -1px -1px, -1px -1px, -1px -1px;
 }
 
 .card-papel {

@@ -189,30 +189,36 @@ export const FLOOR_MATERIAL_INFO: Record<
     label: string;
     fillPapel: string;
     fillEscuro: string;
-    pattern: 'wood' | 'tile' | 'concrete' | 'grass' | 'deck' | 'water' | 'stone';
   }
 > = {
-  'madeira-clara': { label: 'Madeira clara', fillPapel: '#E8D3B4', fillEscuro: '#5C4B38', pattern: 'wood' },
-  'madeira-escura': { label: 'Madeira escura', fillPapel: '#B8926A', fillEscuro: '#433224', pattern: 'wood' },
-  'taco-madeira': { label: 'Taco madeira', fillPapel: '#D3AE82', fillEscuro: '#4F3B29', pattern: 'wood' },
-  ceramica: { label: 'Cerâmica', fillPapel: '#EAE6DF', fillEscuro: '#2A4359', pattern: 'tile' },
-  porcelanato: { label: 'Porcelanato', fillPapel: '#F1EFEA', fillEscuro: '#314C63', pattern: 'tile' },
-  marmore: { label: 'Mármore', fillPapel: '#E9ECEF', fillEscuro: '#374D61', pattern: 'tile' },
-  ladrilho: { label: 'Ladrilho', fillPapel: '#DCE3E6', fillEscuro: '#2F4C5D', pattern: 'tile' },
-  'cimento-queimado': { label: 'Cimento queimado', fillPapel: '#CFCBC4', fillEscuro: '#34495C', pattern: 'concrete' },
-  carpete: { label: 'Carpete', fillPapel: '#D9CFC4', fillEscuro: '#424C57', pattern: 'concrete' },
-  'piso-gamer': { label: 'Piso gamer', fillPapel: '#CBD5DF', fillEscuro: '#20384E', pattern: 'tile' },
-  grama: { label: 'Grama', fillPapel: '#C9DFB9', fillEscuro: '#2C523D', pattern: 'grass' },
-  'grama-sintetica': { label: 'Grama sintética', fillPapel: '#B9D8A7', fillEscuro: '#29583E', pattern: 'grass' },
-  'deck-madeira': { label: 'Deque de madeira', fillPapel: '#C9A27C', fillEscuro: '#56412E', pattern: 'deck' },
-  'agua-piscina': { label: 'Água de piscina', fillPapel: '#A8D8EA', fillEscuro: '#1C5B7A', pattern: 'water' },
-  'pedra-externa': { label: 'Pedra externa', fillPapel: '#D6D0C5', fillEscuro: '#3A4A57', pattern: 'stone' },
-  'pedra-portuguesa': { label: 'Pedra portuguesa', fillPapel: '#DFDBD2', fillEscuro: '#3E4F5E', pattern: 'stone' },
-  asfalto: { label: 'Asfalto', fillPapel: '#9BA2A8', fillEscuro: '#24303B', pattern: 'concrete' },
-  areia: { label: 'Areia', fillPapel: '#EFE0BE', fillEscuro: '#63563F', pattern: 'stone' },
-  'piso-quadra': { label: 'Piso de quadra', fillPapel: '#BBD6D0', fillEscuro: '#255252', pattern: 'concrete' },
-  'terra-jardim': { label: 'Terra / jardim', fillPapel: '#C7A98E', fillEscuro: '#4D3B2C', pattern: 'stone' },
+  'madeira-clara': { label: 'Madeira clara', fillPapel: '#E8D3B4', fillEscuro: '#5C4B38' },
+  'madeira-escura': { label: 'Madeira escura', fillPapel: '#B8926A', fillEscuro: '#433224' },
+  'taco-madeira': { label: 'Taco madeira', fillPapel: '#D3AE82', fillEscuro: '#4F3B29' },
+  ceramica: { label: 'Cerâmica', fillPapel: '#EAE6DF', fillEscuro: '#2A4359' },
+  porcelanato: { label: 'Porcelanato', fillPapel: '#F1EFEA', fillEscuro: '#314C63' },
+  marmore: { label: 'Mármore', fillPapel: '#E9ECEF', fillEscuro: '#374D61' },
+  ladrilho: { label: 'Ladrilho', fillPapel: '#DCE3E6', fillEscuro: '#2F4C5D' },
+  'cimento-queimado': { label: 'Cimento queimado', fillPapel: '#CFCBC4', fillEscuro: '#34495C' },
+  carpete: { label: 'Carpete', fillPapel: '#D9CFC4', fillEscuro: '#424C57' },
+  'piso-gamer': { label: 'Piso escuro', fillPapel: '#CBD5DF', fillEscuro: '#20384E' },
+  grama: { label: 'Grama', fillPapel: '#C9DFB9', fillEscuro: '#2C523D' },
+  'grama-sintetica': { label: 'Grama sintética', fillPapel: '#B9D8A7', fillEscuro: '#29583E' },
+  'deck-madeira': { label: 'Deque de madeira', fillPapel: '#C9A27C', fillEscuro: '#56412E' },
+  'agua-piscina': { label: 'Água de piscina', fillPapel: '#A8D8EA', fillEscuro: '#1C5B7A' },
+  'pedra-externa': { label: 'Pedra externa', fillPapel: '#D6D0C5', fillEscuro: '#3A4A57' },
+  'pedra-portuguesa': { label: 'Pedra portuguesa', fillPapel: '#DFDBD2', fillEscuro: '#3E4F5E' },
+  asfalto: { label: 'Asfalto', fillPapel: '#9BA2A8', fillEscuro: '#24303B' },
+  areia: { label: 'Areia', fillPapel: '#EFE0BE', fillEscuro: '#63563F' },
+  'piso-quadra': { label: 'Piso de quadra', fillPapel: '#BBD6D0', fillEscuro: '#255252' },
+  'terra-jardim': { label: 'Terra / jardim', fillPapel: '#C7A98E', fillEscuro: '#4D3B2C' },
 };
+
+export function getFloorMaterialInfo(material: string | undefined) {
+  if (material && material in FLOOR_MATERIAL_INFO) {
+    return FLOOR_MATERIAL_INFO[material as FloorMaterial];
+  }
+  return FLOOR_MATERIAL_INFO['madeira-clara'];
+}
 
 /** Paleta unificada de 24 cores para paredes, móveis e elementos */
 export const ARCHITECTURAL_COLOR_SWATCHES = [
@@ -328,6 +334,3 @@ export const DEFAULT_ROOF_CONFIG: RoofConfig = {
 
 export const DEFAULT_WALL_HEIGHT_CM = 280;
 export const DEFAULT_WALL_THICKNESS_CM = 15;
-export const DEFAULT_DOOR_WIDTH_CM = 80;
-export const DEFAULT_WINDOW_WIDTH_CM = 120;
-export const DEFAULT_SLIDING_DOOR_WIDTH_CM = 160;

@@ -99,23 +99,38 @@ export function clearPendingProjectQueue(): void {
   }
 }
 
+const BRIDGE_TIMEOUT_MS = 15_000;
+
 async function postBridge<T extends { ok: boolean; error?: string }>(
   config: Pick<DriveBridgeConfig, 'url' | 'key'>,
   body: Record<string, unknown>,
   fetchImpl: FetchLike = fetch,
 ): Promise<T> {
-  // text/plain evita pré-verificação CORS no navegador e dentro do APK Android
-  const res = await fetchImpl(config.url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ ...body, key: config.key }),
-  });
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller
+    ? globalThis.setTimeout(() => controller.abort(), BRIDGE_TIMEOUT_MS)
+    : null;
 
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+  try {
+    // text/plain evita pré-verificação CORS no navegador e dentro do APK Android
+    const res = await fetchImpl(config.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...body, key: config.key }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+
+    return (await res.json()) as T;
+  } finally {
+    if (timeoutId !== null) {
+      globalThis.clearTimeout(timeoutId);
+    }
   }
-
-  return (await res.json()) as T;
 }
 
 export async function pingDriveBridge(
@@ -194,18 +209,7 @@ export async function saveBridgeSheet(
   };
 }
 
-export function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = String(reader.result ?? '');
-      const comma = result.indexOf(',');
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('read_failed'));
-    reader.readAsDataURL(blob);
-  });
-}
+export { blobToBase64 } from '../utils/shareFile';
 
 /**
  * Une projetos locais e remotos mantendo sempre a versão mais recente (atualizadoEm),

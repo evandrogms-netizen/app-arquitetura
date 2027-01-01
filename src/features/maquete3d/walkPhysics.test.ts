@@ -7,7 +7,7 @@ import {
   stepWalkPhysics,
   type WalkState,
 } from './walkPhysics';
-import { buildRectangularWalls, detectRooms } from '../canvas/geometry';
+import { buildRectangularWalls, detectRooms, pointInPolygon } from '../canvas/geometry';
 import type { Opening, Wall } from '../../types/floorplan';
 
 function makeState(overrides: Partial<WalkState> = {}): WalkState {
@@ -101,5 +101,44 @@ describe('walkPhysics — Modo Passear estilo Roblox/Fortnite', () => {
     // Centro do cômodo maior (x=500cm, y=200cm) => offset +1.0m em X, 0m em Z
     expect(spawn.x).toBeCloseTo(1.0, 2);
     expect(spawn.z).toBeCloseTo(0, 2);
+  });
+
+  it('não atravessa para trás da parede no Spring-Arm quando encostado de costas', () => {
+    // Parede com centro em z=0.36 e meia-espessura 0.08 => face interna em z=0.28
+    const wallSegs = [{ ax: -3, az: 0.36, bx: 3, bz: 0.36, halfThickM: 0.08 }];
+    const dist = raycastSpringArm(0, 0, 0, 1, 3.0, wallSegs, 0.28);
+    expect(dist).toBeGreaterThanOrEqual(0.14);
+    expect(dist).toBeLessThan(0.28);
+  });
+
+  it('garante spawn dentro de cômodo em L (polígono côncavo)', () => {
+    // L fino cujo centróide cai no recorte externo (ex.: x=180, y=180)
+    const concavePoly = [
+      { x: 0, y: 0 },
+      { x: 600, y: 0 },
+      { x: 600, y: 120 },
+      { x: 120, y: 120 },
+      { x: 120, y: 600 },
+      { x: 0, y: 600 },
+    ];
+    const spawn = computeSmartSpawn3D(
+      {
+        rooms: [
+          {
+            id: 'r-l',
+            name: 'Corredor L',
+            kind: 'corredor',
+            polygon: concavePoly,
+            areaM2: 12.96,
+            floorMaterial: 'porcelanato',
+            wallColor: '#2B2D2F',
+            signature: 'l',
+          },
+        ],
+      },
+      { x: 0, y: 0 },
+    );
+    const spawnCm = { x: spawn.x * 100, y: spawn.z * 100 };
+    expect(pointInPolygon(spawnCm, concavePoly)).toBe(true);
   });
 });

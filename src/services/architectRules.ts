@@ -1,11 +1,13 @@
-import type {
-  FloorplanProject,
-  FurnitureItem,
-  Opening,
-  Point,
-  Room,
-  RoomKind,
-  Wall,
+import {
+  isDoorOrGateOpening,
+  isWindowOpening,
+  type FloorplanProject,
+  type FurnitureItem,
+  type Opening,
+  type Point,
+  type Room,
+  type RoomKind,
+  type Wall,
 } from '../types/floorplan';
 import {
   pointInPolygon,
@@ -113,7 +115,7 @@ function roomHasWindow(
   walls: Wall[],
   openings: Opening[],
 ): boolean {
-  const windows = openings.filter((o) => o.type === 'janela');
+  const windows = openings.filter((o) => isWindowOpening(o.type));
   if (windows.length === 0) return false;
 
   for (const win of windows) {
@@ -240,10 +242,13 @@ export function analyzeFloorplan(project: FloorplanProject): ArchitectReviewResu
   }
 
   // 2. Portas existentes e abertura sem colisão com móveis
-  const allDoors = openings.filter(
-    (o) => o.type === 'porta' || o.type === 'porta-correr',
+  const allDoors = openings.filter((o) => isDoorOrGateOpening(o.type));
+  const swingDoors = openings.filter(
+    (o) =>
+      o.type === 'porta' ||
+      o.type === 'porta-pivotante' ||
+      o.type === 'portao-social',
   );
-  const swingDoors = openings.filter((o) => o.type === 'porta');
   let doorCollisions = 0;
 
   if (rooms.length > 0 && allDoors.length === 0) {

@@ -1,5 +1,6 @@
 import type {
   FloorMaterial,
+  FurnitureItem,
   Opening,
   Point,
   Room,
@@ -9,11 +10,14 @@ import type {
 import {
   DEFAULT_WALL_HEIGHT_CM,
   DEFAULT_WALL_THICKNESS_CM,
+  ROOM_KIND_LABELS,
 } from '../../types/floorplan';
+import { findCatalogItem } from '../../data/furnitureCatalog';
+import { formatDecimalBr } from '../../utils/text';
 
-export const GRID_SNAP_CM = 10;
+const GRID_SNAP_CM = 10;
 export const CORNER_MERGE_CM = 35;
-export const T_JUNCTION_TOLERANCE_CM = 12;
+const T_JUNCTION_TOLERANCE_CM = 12;
 
 export function distance(a: Point, b: Point): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
@@ -65,11 +69,17 @@ export function lockWallAngle(
         y: start.y + Math.sign(Math.sin(snappedRad) || 1) * avg,
       };
     }
-    const target = {
-      x: start.x + Math.cos(snappedRad) * len,
-      y: start.y + Math.sin(snappedRad) * len,
+    const isHorizontal = Math.abs(nearestDeg % 180) === 0;
+    if (isHorizontal) {
+      return {
+        x: snapValue(start.x + Math.cos(snappedRad) * len, GRID_SNAP_CM),
+        y: start.y,
+      };
+    }
+    return {
+      x: start.x,
+      y: snapValue(start.y + Math.sin(snappedRad) * len, GRID_SNAP_CM),
     };
-    return snapToGrid(target, GRID_SNAP_CM);
   }
 
   return snapToGrid(rawEnd, GRID_SNAP_CM);
@@ -103,7 +113,7 @@ export function snapEndpointToWalls(
 
   // Sem ponta próxima: tenta encaixar no corpo/meio de alguma parede (junção em T)
   let bestWallPoint: Point | null = null;
-  let bestWallDist = Math.max(20, Math.round(thresholdCm * 0.8));
+  let bestWallDist = Math.min(thresholdCm, Math.max(20, Math.round(thresholdCm * 0.8)));
 
   for (const wall of walls) {
     const proj = projectPointOntoWall(point, wall);
@@ -359,18 +369,18 @@ export function pointInPolygon(point: Point, polygon: Point[]): boolean {
 }
 
 export function formatMeters(cm: number): string {
-  return `${(cm / 100).toFixed(2).replace('.', ',')} m`;
+  return `${formatDecimalBr(cm / 100, 2)} m`;
 }
 
 export function formatAreaM2(areaM2: number): string {
-  return `${areaM2.toFixed(2).replace('.', ',')} m²`;
+  return `${formatDecimalBr(areaM2, 2)} m²`;
 }
 
 function pointKey(p: Point): string {
   return `${Math.round(p.x)},${Math.round(p.y)}`;
 }
 
-export function computeRoomSignature(polygon: Point[]): string {
+function computeRoomSignature(polygon: Point[]): string {
   const keys = polygon.map(pointKey);
   if (keys.length === 0) return '';
   // Normaliza para a menor rotação lexicográfica
@@ -410,6 +420,8 @@ function splitWallsAtIntersections(walls: Wall[]): Array<{ start: Point; end: Po
   const splitParams: number[][] = walls.map(() => [0, 1]);
   const adjStarts: Point[] = walls.map((w) => ({ ...w.start }));
   const adjEnds: Point[] = walls.map((w) => ({ ...w.end }));
+  const bestStartDist: number[] = walls.map(() => T_JUNCTION_TOLERANCE_CM + 1);
+  const bestEndDist: number[] = walls.map(() => T_JUNCTION_TOLERANCE_CM + 1);
 
   for (let i = 0; i < walls.length; i++) {
     const w1 = walls[i];
@@ -424,22 +436,34 @@ function splitWallsAtIntersections(walls: Wall[]): Array<{ start: Point; end: Po
         const p1 = projectPointOntoWall(w2.start, w1);
         if (p1.distance <= T_JUNCTION_TOLERANCE_CM && p1.lengthCm > 0) {
           splitParams[i].push(p1.offsetCm / p1.lengthCm);
-          adjStarts[j] = { x: Math.round(p1.point.x), y: Math.round(p1.point.y) };
+          if (p1.distance < bestStartDist[j]) {
+            bestStartDist[j] = p1.distance;
+            adjStarts[j] = { x: Math.round(p1.point.x), y: Math.round(p1.point.y) };
+          }
         }
         const p2 = projectPointOntoWall(w2.end, w1);
         if (p2.distance <= T_JUNCTION_TOLERANCE_CM && p2.lengthCm > 0) {
           splitParams[i].push(p2.offsetCm / p2.lengthCm);
-          adjEnds[j] = { x: Math.round(p2.point.x), y: Math.round(p2.point.y) };
+          if (p2.distance < bestEndDist[j]) {
+            bestEndDist[j] = p2.distance;
+            adjEnds[j] = { x: Math.round(p2.point.x), y: Math.round(p2.point.y) };
+          }
         }
         const p3 = projectPointOntoWall(w1.start, w2);
         if (p3.distance <= T_JUNCTION_TOLERANCE_CM && p3.lengthCm > 0) {
           splitParams[j].push(p3.offsetCm / p3.lengthCm);
-          adjStarts[i] = { x: Math.round(p3.point.x), y: Math.round(p3.point.y) };
+          if (p3.distance < bestStartDist[i]) {
+            bestStartDist[i] = p3.distance;
+            adjStarts[i] = { x: Math.round(p3.point.x), y: Math.round(p3.point.y) };
+          }
         }
         const p4 = projectPointOntoWall(w1.end, w2);
         if (p4.distance <= T_JUNCTION_TOLERANCE_CM && p4.lengthCm > 0) {
           splitParams[j].push(p4.offsetCm / p4.lengthCm);
-          adjEnds[i] = { x: Math.round(p4.point.x), y: Math.round(p4.point.y) };
+          if (p4.distance < bestEndDist[i]) {
+            bestEndDist[i] = p4.distance;
+            adjEnds[i] = { x: Math.round(p4.point.x), y: Math.round(p4.point.y) };
+          }
         }
       }
     }
@@ -447,23 +471,26 @@ function splitWallsAtIntersections(walls: Wall[]): Array<{ start: Point; end: Po
 
   const segments: Array<{ start: Point; end: Point }> = [];
   for (let i = 0; i < walls.length; i++) {
+    const origStart = walls[i].start;
+    const origEnd = walls[i].end;
     const sPt = adjStarts[i];
     const ePt = adjEnds[i];
     const params = splitParams[i]
       .sort((a, b) => a - b)
       .filter((v, idx, arr) => idx === 0 || Math.abs(v - arr[idx - 1]) > 1e-3);
 
+    const pointAt = (t: number): Point => {
+      if (t <= 1e-3) return { x: Math.round(sPt.x), y: Math.round(sPt.y) };
+      if (t >= 1 - 1e-3) return { x: Math.round(ePt.x), y: Math.round(ePt.y) };
+      return {
+        x: Math.round(origStart.x + (origEnd.x - origStart.x) * t),
+        y: Math.round(origStart.y + (origEnd.y - origStart.y) * t),
+      };
+    };
+
     for (let k = 0; k < params.length - 1; k++) {
-      const t0 = params[k];
-      const t1 = params[k + 1];
-      const start = {
-        x: Math.round(sPt.x + (ePt.x - sPt.x) * t0),
-        y: Math.round(sPt.y + (ePt.y - sPt.y) * t0),
-      };
-      const end = {
-        x: Math.round(sPt.x + (ePt.x - sPt.x) * t1),
-        y: Math.round(sPt.y + (ePt.y - sPt.y) * t1),
-      };
+      const start = pointAt(params[k]);
+      const end = pointAt(params[k + 1]);
       if (distance(start, end) >= 5) {
         segments.push({ start, end });
       }
@@ -499,33 +526,6 @@ const DEFAULT_FLOORS: Record<RoomKind, FloorMaterial> = {
   quadra: 'piso-quadra',
   corredor: 'porcelanato',
   hall: 'marmore',
-};
-
-const DEFAULT_NAMES: Record<RoomKind, string> = {
-  sala: 'Sala',
-  'sala-jantar': 'Sala de jantar',
-  quarto: 'Quarto',
-  suite: 'Suíte',
-  'quarto-gamer': 'Quarto gamer',
-  closet: 'Closet',
-  cozinha: 'Cozinha',
-  copa: 'Copa',
-  banheiro: 'Banheiro',
-  lavabo: 'Lavabo',
-  lavanderia: 'Lavanderia',
-  despensa: 'Despensa',
-  escritorio: 'Escritório',
-  estudio: 'Estúdio',
-  cinema: 'Cinema',
-  academia: 'Academia',
-  varanda: 'Varanda',
-  'area-gourmet': 'Área gourmet',
-  garagem: 'Garagem',
-  jardim: 'Jardim',
-  piscina: 'Piscina',
-  quadra: 'Quadra',
-  corredor: 'Corredor',
-  hall: 'Hall',
 };
 
 /**
@@ -659,6 +659,7 @@ export function detectRooms(walls: Wall[], existingRooms: Room[] = []): Room[] {
     bySignature.set(r.signature, r);
   }
 
+  const usedExistingIds = new Set<string>();
   const result: Room[] = [];
   let idx = 0;
 
@@ -667,11 +668,17 @@ export function detectRooms(walls: Wall[], existingRooms: Room[] = []): Room[] {
     const centroid = polygonCentroid(polygon);
 
     let match = bySignature.get(signature);
+    if (match && usedExistingIds.has(match.id)) {
+      match = undefined;
+    }
     if (!match) {
-      match = existingRooms.find((r) => pointInPolygon(centroid, r.polygon));
+      match = existingRooms.find(
+        (r) => !usedExistingIds.has(r.id) && pointInPolygon(centroid, r.polygon),
+      );
     }
 
     if (match) {
+      usedExistingIds.add(match.id);
       result.push({
         ...match,
         polygon,
@@ -682,7 +689,7 @@ export function detectRooms(walls: Wall[], existingRooms: Room[] = []): Room[] {
       const kind = DEFAULT_KINDS[idx % DEFAULT_KINDS.length];
       result.push({
         id: `room-${signature.slice(0, 24)}-${idx}`,
-        name: DEFAULT_NAMES[kind],
+        name: ROOM_KIND_LABELS[kind],
         kind,
         polygon,
         areaM2,
@@ -818,4 +825,64 @@ export function getWallSegmentsWithOpenings(
   }
 
   return segments;
+}
+
+/**
+ * Calcula limites reais em centímetros considerando paredes e móveis.
+ * Quando o projeto estiver totalmente vazio, retorna área padrão 600×400 cm.
+ */
+export function getProjectBoundsWithFurniture(
+  walls: Wall[],
+  furniture: FurnitureItem[],
+): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  widthCm: number;
+  heightCm: number;
+} {
+  if (walls.length === 0 && furniture.length === 0) {
+    return { minX: 0, minY: 0, maxX: 600, maxY: 400, widthCm: 600, heightCm: 400 };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const w of walls) {
+    minX = Math.min(minX, w.start.x, w.end.x);
+    minY = Math.min(minY, w.start.y, w.end.y);
+    maxX = Math.max(maxX, w.start.x, w.end.x);
+    maxY = Math.max(maxY, w.start.y, w.end.y);
+  }
+
+  for (const f of furniture) {
+    const r = Math.max(f.widthCm, f.depthCm) / 2;
+    minX = Math.min(minX, f.x - r);
+    maxX = Math.max(maxX, f.x + r);
+    minY = Math.min(minY, f.y - r);
+    maxY = Math.max(maxY, f.y + r);
+  }
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    widthCm: Math.max(100, maxX - minX),
+    heightCm: Math.max(100, maxY - minY),
+  };
+}
+
+/** Ordena móveis por camada de desenho: tapetes embaixo, móveis no meio, pergolados/coberturas em cima */
+export function sortFurnitureByLayer(furniture: FurnitureItem[]): FurnitureItem[] {
+  const rank = (item: FurnitureItem) => {
+    const shape = findCatalogItem(item.catalogId)?.shape;
+    if (shape === 'rug' || shape === 'bath-rug') return 0;
+    if (shape === 'pergola' || shape === 'roof-detail') return 2;
+    return 1;
+  };
+  return [...furniture].sort((a, b) => rank(a) - rank(b));
 }

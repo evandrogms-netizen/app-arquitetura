@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { FloorplanProject } from '../types/floorplan';
-import { DEFAULT_WALL_HEIGHT_CM } from '../types/floorplan';
+import type { FloorplanProject, RoofConfig, RoofStyle } from '../types/floorplan';
+import { DEFAULT_ROOF_CONFIG, DEFAULT_WALL_HEIGHT_CM } from '../types/floorplan';
 
 interface LegacyProjeto {
   id: string;
@@ -39,45 +39,138 @@ function getDB() {
           db.createObjectStore('meta');
         }
       },
+    }).catch((err) => {
+      dbPromise = null;
+      throw err;
     });
   }
   return dbPromise;
 }
 
+const VALID_ROOF_STYLES = new Set<RoofStyle>([
+  'nenhum',
+  'duas-aguas',
+  'quatro-aguas',
+  'uma-agua',
+  'laje-plana',
+  'colonial',
+  'metalico',
+  'telhado-verde',
+]);
+
+function normalizeRoof(rawRoof: unknown): RoofConfig | undefined {
+  if (!rawRoof || typeof rawRoof !== 'object') return undefined;
+  const candidate = rawRoof as Record<string, unknown>;
+  const style: RoofStyle =
+    typeof candidate.style === 'string' && VALID_ROOF_STYLES.has(candidate.style as RoofStyle)
+      ? (candidate.style as RoofStyle)
+      : DEFAULT_ROOF_CONFIG.style;
+  const color =
+    typeof candidate.color === 'string' && candidate.color.trim()
+      ? candidate.color
+      : DEFAULT_ROOF_CONFIG.color;
+  const visible =
+    typeof candidate.visible === 'boolean'
+      ? candidate.visible
+      : DEFAULT_ROOF_CONFIG.visible;
+  return { style, color, visible };
+}
+
+function makeFallbackId() {
+  return `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export function normalizeProject(raw: StoredProject): FloorplanProject {
-  if ('walls' in raw && Array.isArray(raw.walls)) {
+  const record = (raw && typeof raw === 'object' ? raw : {}) as unknown as Record<string, unknown>;
+  const id =
+    typeof record.id === 'string' && record.id.trim()
+      ? record.id
+      : makeFallbackId();
+  const nome =
+    typeof record.nome === 'string' && record.nome.trim()
+      ? record.nome
+      : 'Planta importada';
+  const atualizadoEm =
+    typeof record.atualizadoEm === 'string' && record.atualizadoEm.trim()
+      ? record.atualizadoEm
+      : new Date().toISOString();
+  const criadoEm =
+    typeof record.criadoEm === 'string' && record.criadoEm.trim()
+      ? record.criadoEm
+      : atualizadoEm;
+  const origem: FloorplanProject['origem'] =
+    record.origem === 'modelo' || record.origem === 'missao' ? record.origem : 'livre';
+  const northAngleDeg =
+    typeof record.northAngleDeg === 'number' && Number.isFinite(record.northAngleDeg)
+      ? record.northAngleDeg
+      : 0;
+  const roof = normalizeRoof(record.roof);
+
+  if ('walls' in record && Array.isArray(record.walls)) {
+    const typed = raw as FloorplanProject;
+    const larguraM =
+      typeof typed.larguraM === 'number' && Number.isFinite(typed.larguraM)
+        ? typed.larguraM
+        : 0;
+    const comprimentoM =
+      typeof typed.comprimentoM === 'number' && Number.isFinite(typed.comprimentoM)
+        ? typed.comprimentoM
+        : 0;
+    const areaTotalM2 =
+      typeof typed.areaTotalM2 === 'number' && Number.isFinite(typed.areaTotalM2)
+        ? typed.areaTotalM2
+        : 0;
+
     return {
-      ...raw,
-      heightCm: raw.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
-      walls: raw.walls ?? [],
-      openings: raw.openings ?? [],
-      rooms: raw.rooms ?? [],
-      furniture: raw.furniture ?? [],
-      larguraM: raw.larguraM ?? 0,
-      comprimentoM: raw.comprimentoM ?? 0,
-      areaTotalM2: raw.areaTotalM2 ?? 0,
-      criadoEm: raw.criadoEm ?? raw.atualizadoEm,
-      driveFileId: raw.driveFileId,
-      lastSyncedAt: raw.lastSyncedAt,
-      northAngleDeg: typeof raw.northAngleDeg === 'number' ? raw.northAngleDeg : 0,
-      roof: raw.roof,
+      ...typed,
+      id,
+      nome,
+      atualizadoEm,
+      criadoEm,
+      origem,
+      heightCm:
+        typeof typed.heightCm === 'number' && Number.isFinite(typed.heightCm)
+          ? typed.heightCm
+          : DEFAULT_WALL_HEIGHT_CM,
+      walls: typed.walls,
+      openings: Array.isArray(typed.openings) ? typed.openings : [],
+      rooms: Array.isArray(typed.rooms) ? typed.rooms : [],
+      furniture: Array.isArray(typed.furniture) ? typed.furniture : [],
+      larguraM,
+      comprimentoM,
+      areaTotalM2,
+      driveFileId: typeof typed.driveFileId === 'string' ? typed.driveFileId : undefined,
+      lastSyncedAt: typeof typed.lastSyncedAt === 'string' ? typed.lastSyncedAt : undefined,
+      northAngleDeg,
+      roof,
     };
   }
 
+  const larguraM =
+    typeof record.larguraM === 'number' && Number.isFinite(record.larguraM)
+      ? record.larguraM
+      : 0;
+  const comprimentoM =
+    typeof record.comprimentoM === 'number' && Number.isFinite(record.comprimentoM)
+      ? record.comprimentoM
+      : 0;
+
   return {
-    id: raw.id,
-    nome: raw.nome,
-    atualizadoEm: raw.atualizadoEm,
-    criadoEm: raw.atualizadoEm,
-    origem: raw.origem,
+    id,
+    nome,
+    atualizadoEm,
+    criadoEm,
+    origem,
     heightCm: DEFAULT_WALL_HEIGHT_CM,
     walls: [],
     openings: [],
     rooms: [],
     furniture: [],
-    larguraM: raw.larguraM,
-    comprimentoM: raw.comprimentoM,
-    areaTotalM2: Number((raw.larguraM * raw.comprimentoM).toFixed(2)),
+    larguraM,
+    comprimentoM,
+    areaTotalM2: Number((larguraM * comprimentoM).toFixed(2)),
+    northAngleDeg,
+    roof,
   };
 }
 
