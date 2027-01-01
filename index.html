@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#F7F4ED" />
+    <meta
+      name="description"
+      content="TraçoLab: sua prancheta digital leve e simples para desenhar plantas, testar ideias de arquitetura e salvar seus projetos direto no celular."
+    />
+    <title>TraçoLab — Sua prancheta de arquitetura</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      try {
+        var saved = localStorage.getItem('tracolab-tema');
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) {
+          meta.content = saved === 'escuro' ? 'dark' : 'light';
+        }
+        document.documentElement.dataset.tema = saved === 'escuro' ? 'escuro' : 'papel';
+        var themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta) {
+          themeMeta.content = saved === 'escuro' ? '#13293D' : '#F7F4ED';
+        }
+      } catch (e) {
+        document.documentElement.dataset.tema = 'papel';
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
