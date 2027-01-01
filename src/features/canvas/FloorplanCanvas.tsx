@@ -6,6 +6,11 @@ import {
   useRef,
   useState,
 } from 'react';
+import 'konva/lib/shapes/Arc';
+import 'konva/lib/shapes/Circle';
+import 'konva/lib/shapes/Line';
+import 'konva/lib/shapes/Rect';
+import 'konva/lib/shapes/Text';
 import {
   Arc,
   Circle,
@@ -15,7 +20,7 @@ import {
   Rect,
   Stage,
   Text,
-} from 'react-konva';
+} from 'react-konva/es/ReactKonvaCore';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import { useGesture } from '@use-gesture/react';
 import {

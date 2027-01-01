@@ -1,4 +1,7 @@
-import { Circle, Group, Line, Rect } from 'react-konva';
+import 'konva/lib/shapes/Circle';
+import 'konva/lib/shapes/Line';
+import 'konva/lib/shapes/Rect';
+import { Circle, Group, Line, Rect } from 'react-konva/es/ReactKonvaCore';
 import type { FurnitureItem } from '../../types/floorplan';
 import { findCatalogItem, type FurnitureShapeKind } from '../../data/furnitureCatalog';
 import { snapValue } from './geometry';
