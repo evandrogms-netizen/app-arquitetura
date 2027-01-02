@@ -63,6 +63,7 @@ import {
   resolveSafeFloorPosition,
   shouldOpenInteractiveDoor,
   shouldUnlockStairZone,
+  smoothCameraLook,
   stepWalkPhysics,
   type AvatarController,
   type SolidSegment2D,
@@ -229,12 +230,19 @@ export default function Maquete3DModal({
           x: spawn.x,
           y: 0,
           z: spawn.z,
+          vx: 0,
+          vz: 0,
           vy: 0,
           yaw: spawn.yaw,
           pitch: -0.14,
+          targetYaw: spawn.yaw,
+          targetPitch: -0.14,
+          avatarYaw: spawn.yaw,
           grounded: true,
           flying: flyingRef.current,
           currentFloor: 1,
+          coyoteTimer: 0.1,
+          jumpBufferTimer: 0,
         };
         camDistRef.current = DEFAULT_CAM_DIST;
         smoothCamDistRef.current = DEFAULT_CAM_DIST;
@@ -444,7 +452,15 @@ export default function Maquete3DModal({
         const groundYM = floorElevationsMRef.current[curFloor] ?? 0;
         const curFloorH = floorHeightsMRef.current[curFloor] ?? wallHeightMRef.current;
 
-        const speed = stepWalkPhysics(st, walkInputRef.current, dt, activeSegments, groundYM);
+        smoothCameraLook(st, dt, reducedMotionRef.current);
+        const speed = stepWalkPhysics(
+          st,
+          walkInputRef.current,
+          dt,
+          activeSegments,
+          groundYM,
+          firstPersonRef.current,
+        );
 
         // Transição suave entre andares ao caminhar por escadas ou elevadores (sem teleporte nem ping-pong)
         const activeTransition = stairTransitionRef.current;
@@ -523,9 +539,9 @@ export default function Maquete3DModal({
           interiorLight.position.z += (st.z - interiorLight.position.z) * lk;
         }
 
-        // Bonequinho animado
+        // Bonequinho animado (gira desacoplado da câmera em 3ª pessoa, estilo Roblox)
         avatar.group.position.set(st.x, st.y, st.z);
-        avatar.group.rotation.y = st.yaw;
+        avatar.group.rotation.y = st.avatarYaw ?? st.yaw;
         avatar.group.visible = !firstPersonRef.current;
         avatar.updateAnimation(speed, st.grounded, elapsed, dt, reducedMotionRef.current);
 
@@ -848,6 +864,7 @@ export default function Maquete3DModal({
       walkInputRef.current.moveX = 0;
       walkInputRef.current.moveForward = 0;
       walkInputRef.current.run = false;
+      walkInputRef.current.autoSprint = false;
       walkInputRef.current.jumpPressed = false;
       walkInputRef.current.descendPressed = false;
       runningRef.current = false;
@@ -955,15 +972,25 @@ export default function Maquete3DModal({
     }
   };
 
-  const handleMoveInput = useCallback((moveX: number, moveForward: number) => {
+  const handleMoveInput = useCallback((moveX: number, moveForward: number, autoSprint = false) => {
     walkInputRef.current.moveX = moveX;
     walkInputRef.current.moveForward = moveForward;
+    walkInputRef.current.autoSprint = autoSprint;
   }, []);
 
   const handleLookDelta = useCallback((dYaw: number, dPitch: number) => {
     const st = walkStateRef.current;
-    st.yaw += dYaw;
-    st.pitch = Math.max(MIN_PITCH_RAD, Math.min(MAX_PITCH_RAD, st.pitch + dPitch));
+    const nextYaw = (st.targetYaw ?? st.yaw) + dYaw;
+    const nextPitch = Math.max(
+      MIN_PITCH_RAD,
+      Math.min(MAX_PITCH_RAD, (st.targetPitch ?? st.pitch) + dPitch),
+    );
+    st.targetYaw = nextYaw;
+    st.targetPitch = nextPitch;
+    if (reducedMotionRef.current) {
+      st.yaw = nextYaw;
+      st.pitch = nextPitch;
+    }
   }, []);
 
   const handlePinchZoom = useCallback((deltaDistM: number) => {

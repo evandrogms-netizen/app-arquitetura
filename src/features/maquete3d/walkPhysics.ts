@@ -40,12 +40,19 @@ export interface WalkState {
   x: number;
   y: number;
   z: number;
+  vx?: number;
+  vz?: number;
   vy: number;
   yaw: number;
   pitch: number;
+  targetYaw?: number;
+  targetPitch?: number;
+  avatarYaw?: number;
   grounded: boolean;
   flying: boolean;
   currentFloor?: number;
+  coyoteTimer?: number;
+  jumpBufferTimer?: number;
 }
 
 export interface WalkInput {
@@ -54,6 +61,7 @@ export interface WalkInput {
   /** -1 (trás) .. +1 (frente) */
   moveForward: number;
   run: boolean;
+  autoSprint?: boolean;
   jumpPressed: boolean;
   descendPressed?: boolean;
 }
@@ -140,9 +148,67 @@ export function shouldUnlockStairZone(
   return Math.hypot(x - lock.x, z - lock.z) > lock.exitRadiusM;
 }
 
+export const JOYSTICK_DEADZONE = 0.12;
+export const JOYSTICK_AUTO_SPRINT_THRESHOLD = 0.92;
+export const COYOTE_TIME_S = 0.1;
+export const JUMP_BUFFER_S = 0.1;
+
+/** Menor diferença angular com sinal em [-PI, PI] para girar sempre pelo caminho mais curto */
+export function shortestAngleDelta(fromRad: number, toRad: number): number {
+  let diff = (toRad - fromRad) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+/**
+ * Aplica zona morta radial de 12%, curva quadrática suave e detecção de corrida automática
+ * ao empurrar o controle analógico até o fim (> 92%).
+ */
+export function applyJoystickCurve(
+  rawX: number,
+  rawY: number,
+  deadzone = JOYSTICK_DEADZONE,
+): { x: number; y: number; autoSprint: boolean } {
+  const rawMag = Math.hypot(rawX, rawY);
+  if (rawMag <= deadzone) {
+    return { x: 0, y: 0, autoSprint: false };
+  }
+  const clampedMag = Math.min(1, rawMag);
+  const norm = (clampedMag - deadzone) / (1 - deadzone);
+  const curved = norm * (0.45 + 0.55 * norm);
+  return {
+    x: (rawX / rawMag) * curved,
+    y: (rawY / rawMag) * curved,
+    autoSprint: rawMag >= JOYSTICK_AUTO_SPRINT_THRESHOLD,
+  };
+}
+
 /** Lerp independente de FPS (funciona igual em 60 Hz e 120 Hz no Galaxy S20) */
 export function frameEase(easeAt60Hz: number, dt: number): number {
   return 1 - Math.pow(1 - easeAt60Hz, Math.max(0, dt) * 60);
+}
+
+/** Suaviza os ângulos de câmera (yaw/pitch) em direção aos alvos targetYaw/targetPitch */
+export function smoothCameraLook(
+  state: WalkState,
+  dtRaw: number,
+  reducedMotion = false,
+): void {
+  const dt = Math.min(0.05, Math.max(0, dtRaw));
+  if (typeof state.targetYaw !== 'number' || typeof state.targetPitch !== 'number') {
+    state.targetYaw = state.yaw;
+    state.targetPitch = state.pitch;
+    return;
+  }
+  if (reducedMotion || dt === 0) {
+    state.yaw = state.targetYaw;
+    state.pitch = state.targetPitch;
+    return;
+  }
+  const k = frameEase(0.32, dt);
+  state.yaw += (state.targetYaw - state.yaw) * k;
+  state.pitch += (state.targetPitch - state.pitch) * k;
 }
 
 /** Converte segmentos sólidos reais (descontando vãos de portas/portões, mantendo janelas fechadas) para metros 3D */
@@ -365,16 +431,17 @@ export function resolveSafeFloorPosition(
   return { x: tx, z: tz };
 }
 
-/** Passo de física independente de FPS para o modo Passear */
+/** Passo de física independente de FPS para o modo Passear (aceleração suave, giro desacoplado, coyote time e buffer de pulo) */
 export function stepWalkPhysics(
   state: WalkState,
   input: WalkInput,
   dtRaw: number,
   segments: SolidSegment2D[],
   groundYM = 0,
+  firstPerson = true,
 ): number {
   const dt = Math.min(0.05, Math.max(0, dtRaw));
-  if (dt === 0) return 0;
+  if (dt === 0) return Math.hypot(state.vx ?? 0, state.vz ?? 0);
 
   let mx = input.moveX;
   let mf = input.moveForward;
@@ -384,22 +451,49 @@ export function stepWalkPhysics(
     mf /= mag;
   }
 
-  const speed = (input.run ? RUN_SPEED : WALK_SPEED) * Math.min(1, mag);
+  const isSprinting = Boolean(input.run || input.autoSprint);
+  const maxSpeed = isSprinting ? RUN_SPEED : WALK_SPEED;
   // yaw = 0 olha para -Z
   const forwardX = -Math.sin(state.yaw);
   const forwardZ = -Math.cos(state.yaw);
   const rightX = Math.cos(state.yaw);
   const rightZ = -Math.sin(state.yaw);
 
-  const stepSpeed = input.run ? RUN_SPEED : WALK_SPEED;
-  const nextX = state.x + (forwardX * mf + rightX * mx) * stepSpeed * dt;
-  const nextZ = state.z + (forwardZ * mf + rightZ * mx) * stepSpeed * dt;
+  const targetVx = (forwardX * mf + rightX * mx) * maxSpeed;
+  const targetVz = (forwardZ * mf + rightZ * mx) * maxSpeed;
+
+  // Aceleração e desaceleração suaves (~0.08s) independentes de FPS (60/120 Hz)
+  const velK = frameEase(0.28, dt);
+  const prevVx = state.vx ?? 0;
+  const prevVz = state.vz ?? 0;
+  const nextVx = prevVx + (targetVx - prevVx) * velK;
+  const nextVz = prevVz + (targetVz - prevVz) * velK;
+  state.vx = Math.abs(nextVx) < 0.005 && mag < 0.01 ? 0 : nextVx;
+  state.vz = Math.abs(nextVz) < 0.005 && mag < 0.01 ? 0 : nextVz;
+
+  const nextX = state.x + (prevVx + state.vx) * 0.5 * dt;
+  const nextZ = state.z + (prevVz + state.vz) * 0.5 * dt;
+  const actualSpeed = Math.hypot(state.vx, state.vz);
+
+  // Em 3ª pessoa, o bonequinho gira suavemente na direção real do movimento (estilo Roblox)
+  if (firstPerson) {
+    state.avatarYaw = state.yaw;
+  } else if (mag > 0.08) {
+    const moveAngle = Math.atan2(-(forwardX * mf + rightX * mx), -(forwardZ * mf + rightZ * mx));
+    const curAvatarYaw = state.avatarYaw ?? state.yaw;
+    const delta = shortestAngleDelta(curAvatarYaw, moveAngle);
+    state.avatarYaw = curAvatarYaw + delta * frameEase(0.24, dt);
+  } else if (typeof state.avatarYaw !== 'number') {
+    state.avatarYaw = state.yaw;
+  }
 
   if (state.flying) {
     state.x = nextX;
     state.z = nextZ;
     state.vy = 0;
     state.grounded = false;
+    state.coyoteTimer = 0;
+    state.jumpBufferTimer = 0;
     const vert = (input.jumpPressed ? 1 : 0) - (input.descendPressed ? 1 : 0);
     state.y = Math.max(0, Math.min(22, state.y + vert * FLY_VERTICAL_SPEED * dt));
   } else {
@@ -407,10 +501,20 @@ export function stepWalkPhysics(
     state.x = resolved.x;
     state.z = resolved.z;
 
-    if (input.jumpPressed && state.grounded) {
+    // Coyote time & jump buffer (~100 ms) para pulos sempre responsivos
+    let coyote = state.grounded ? COYOTE_TIME_S : Math.max(0, (state.coyoteTimer ?? 0) - dt);
+    let jumpBuf = input.jumpPressed
+      ? JUMP_BUFFER_S
+      : Math.max(0, (state.jumpBufferTimer ?? 0) - dt);
+
+    if (jumpBuf > 0 && coyote > 0) {
       state.vy = JUMP_VELOCITY;
       state.grounded = false;
+      coyote = 0;
+      jumpBuf = 0;
     }
+    state.coyoteTimer = coyote;
+    state.jumpBufferTimer = jumpBuf;
 
     state.vy -= GRAVITY * dt;
     state.y += state.vy * dt;
@@ -418,10 +522,11 @@ export function stepWalkPhysics(
       state.y = groundYM;
       state.vy = 0;
       state.grounded = true;
+      state.coyoteTimer = COYOTE_TIME_S;
     }
   }
 
-  return speed;
+  return actualSpeed;
 }
 
 export interface AvatarController {

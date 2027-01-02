@@ -43,9 +43,140 @@ function cyl(
   return mesh;
 }
 
+type PersonPoseKind =
+  | 'stand'
+  | 'architect'
+  | 'chef'
+  | 'sport'
+  | 'seated'
+  | 'gamer'
+  | 'lying'
+  | 'swim'
+  | 'group';
+
+/**
+ * Bonequinho low-poly articulado em escala humana real (com cabeça, cabelo/chapéu,
+ * tronco, braços, pernas e sapatos), suportando poses em pé, sentado, deitado e nadando.
+ */
+function buildLowPolyPerson(
+  scaleH: number,
+  shirtMat: THREE.Material,
+  skinMat: THREE.Material,
+  pantsMat: THREE.Material,
+  hairMat: THREE.Material,
+  shoeMat: THREE.Material,
+  whiteMat: THREE.Material,
+  pose: PersonPoseKind,
+): THREE.Group {
+  const s = Math.max(0.45, scaleH / 1.72);
+  const person = new THREE.Group();
+
+  const addPart = (
+    pw: number,
+    ph: number,
+    pd: number,
+    material: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    parent: THREE.Object3D = person,
+  ) => {
+    const m = box(pw * s, ph * s, pd * s, material, x * s, y * s, z * s);
+    parent.add(m);
+    return m;
+  };
+
+  if (pose === 'seated' || pose === 'gamer') {
+    // Pernas dobradas 90° no quadril e no joelho (sentado em sofá/cadeira)
+    // Coxas para frente (+Z)
+    addPart(0.14, 0.14, 0.36, pantsMat, -0.09, 0.44, 0.14);
+    addPart(0.14, 0.14, 0.36, pantsMat, 0.09, 0.44, 0.14);
+    // Canelas para baixo
+    addPart(0.13, 0.38, 0.13, pantsMat, -0.09, 0.24, 0.29);
+    addPart(0.13, 0.38, 0.13, pantsMat, 0.09, 0.24, 0.29);
+    // Sapatos
+    addPart(0.14, 0.08, 0.2, shoeMat, -0.09, 0.04, 0.33);
+    addPart(0.14, 0.08, 0.2, shoeMat, 0.09, 0.04, 0.33);
+
+    // Tronco, braços inclinados para frente e cabeça
+    addPart(0.36, 0.48, 0.22, shirtMat, 0, 0.72, -0.02);
+    const armZ = pose === 'gamer' ? 0.18 : 0.12;
+    addPart(0.11, 0.11, 0.34, shirtMat, -0.24, 0.74, armZ);
+    addPart(0.11, 0.11, 0.34, shirtMat, 0.24, 0.74, armZ);
+    addPart(0.09, 0.09, 0.09, skinMat, -0.24, 0.74, armZ + 0.19);
+    addPart(0.09, 0.09, 0.09, skinMat, 0.24, 0.74, armZ + 0.19);
+
+    addPart(0.28, 0.28, 0.28, skinMat, 0, 1.12, -0.02);
+    addPart(0.3, 0.1, 0.3, hairMat, 0, 1.24, -0.03);
+    if (pose === 'gamer') {
+      // Headset simples nas orelhas
+      addPart(0.34, 0.06, 0.26, shoeMat, 0, 1.26, -0.02);
+      addPart(0.06, 0.12, 0.12, shirtMat, -0.17, 1.12, -0.02);
+      addPart(0.06, 0.12, 0.12, shirtMat, 0.17, 1.12, -0.02);
+    }
+    return person;
+  }
+
+  // Figura em pé (ou girada na horizontal para 'lying'/'swim')
+  const rig = new THREE.Group();
+  person.add(rig);
+
+  // Pernas e sapatos
+  addPart(0.14, 0.68, 0.14, pantsMat, -0.095, 0.41, 0, rig);
+  addPart(0.14, 0.68, 0.14, pantsMat, 0.095, 0.41, 0, rig);
+  addPart(0.15, 0.08, 0.22, shoeMat, -0.095, 0.04, 0.03, rig);
+  addPart(0.15, 0.08, 0.22, shoeMat, 0.095, 0.04, 0.03, rig);
+
+  // Tronco
+  addPart(0.38, 0.52, 0.22, shirtMat, 0, 1.0, 0, rig);
+
+  // Braços
+  if (pose === 'architect') {
+    addPart(0.11, 0.44, 0.11, shirtMat, -0.25, 1.0, 0, rig);
+    addPart(0.09, 0.09, 0.09, skinMat, -0.25, 0.74, 0, rig);
+    // Braço direito segurando canudo de planta enrolada
+    addPart(0.11, 0.11, 0.36, shirtMat, 0.25, 1.08, 0.14, rig);
+    const tube = cyl(0.04 * s, 0.04 * s, 0.44 * s, 10, whiteMat, 0.25 * s, 1.09 * s, 0.34 * s);
+    tube.rotation.z = Math.PI / 2.2;
+    rig.add(tube);
+  } else {
+    addPart(0.11, 0.46, 0.11, shirtMat, -0.25, 0.99, 0, rig);
+    addPart(0.11, 0.46, 0.11, shirtMat, 0.25, 0.99, 0, rig);
+    addPart(0.09, 0.09, 0.09, skinMat, -0.25, 0.72, 0, rig);
+    addPart(0.09, 0.09, 0.09, skinMat, 0.25, 0.72, 0, rig);
+  }
+
+  // Cabeça e cabelo/chapéu
+  addPart(0.28, 0.28, 0.28, skinMat, 0, 1.42, 0, rig);
+  if (pose === 'chef') {
+    // Chapéu alto branco de chef/churrasqueiro
+    addPart(0.3, 0.08, 0.3, whiteMat, 0, 1.56, 0, rig);
+    const toque = cyl(0.16 * s, 0.14 * s, 0.2 * s, 10, whiteMat, 0, 1.69 * s, 0);
+    rig.add(toque);
+  } else {
+    addPart(0.3, 0.1, 0.3, hairMat, 0, 1.55, -0.01, rig);
+  }
+
+  if (pose === 'sport') {
+    // Pequena bola de futebol ao lado do pé
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11 * s, 10, 8), whiteMat);
+    ball.position.set(0.26 * s, 0.11 * s, 0.18 * s);
+    ball.castShadow = true;
+    person.add(ball);
+  }
+
+  if (pose === 'lying' || pose === 'swim') {
+    // Deita na horizontal ao longo de X (cabeça em -X ou pés em +X)
+    rig.rotation.z = pose === 'swim' ? Math.PI / 2 : -Math.PI / 2;
+    rig.position.set(pose === 'swim' ? 0.75 * s : -0.75 * s, 0.14 * s, 0);
+  }
+
+  return person;
+}
+
 /**
  * Fábrica de mini-esculturas low-poly em estilo maquete arquitetônica
- * para os 35 itens de src/data/furnitureCatalog.ts.
+ * para os itens de src/data/furnitureCatalog.ts.
  */
 export function buildFurnitureMesh(item: FurnitureItem): THREE.Group {
   const group = new THREE.Group();
@@ -526,13 +657,41 @@ export function buildFurnitureMesh(item: FurnitureItem): THREE.Group {
     }
 
     case 'person': {
-      // Bonequinho low-poly em escala humana real
-      group.add(cyl(w * 0.28, w * 0.32, h * 0.45, 8, getDarkMat(), 0, h * 0.225, 0));
-      group.add(cyl(w * 0.36, w * 0.3, h * 0.36, 10, getMainMat(), 0, h * 0.62, 0));
-      const head = new THREE.Mesh(new THREE.SphereGeometry(Math.min(0.16, h * 0.11), 10, 8), mat('#F1CBA9', 0.72));
-      head.position.set(0, h * 0.89, 0);
-      head.castShadow = true;
-      group.add(head);
+      const variant = (cat?.variant ?? 'stand') as PersonPoseKind;
+      const skinMat = mat('#F1CBA9', 0.72);
+      const hairMat = mat('#4A3628', 0.85);
+      const shoeMat = getDarkMat();
+      const pantsMat = mat('#2F3A44', 0.78);
+      const shirtMat = getMainMat();
+
+      if (variant === 'group') {
+        // Família reunida: 2 adultos + 1 criança lado a lado
+        const adultA = buildLowPolyPerson(1.74, shirtMat, skinMat, pantsMat, hairMat, shoeMat, getWhiteMat(), 'stand');
+        adultA.position.set(-w * 0.34, 0, 0);
+        group.add(adultA);
+
+        const adultB = buildLowPolyPerson(1.66, mat('#D97B5D', 0.7), skinMat, pantsMat, mat('#6E4933', 0.85), shoeMat, getWhiteMat(), 'stand');
+        adultB.position.set(w * 0.34, 0, 0);
+        group.add(adultB);
+
+        const child = buildLowPolyPerson(1.18, mat('#E5B94C', 0.72), skinMat, pantsMat, hairMat, shoeMat, getWhiteMat(), 'stand');
+        child.position.set(0, 0, d * 0.14);
+        group.add(child);
+      } else {
+        const heightForPose = variant === 'lying' || variant === 'swim' ? Math.max(1.4, w * 0.95) : h;
+        group.add(
+          buildLowPolyPerson(
+            heightForPose,
+            shirtMat,
+            skinMat,
+            pantsMat,
+            hairMat,
+            shoeMat,
+            getWhiteMat(),
+            variant,
+          ),
+        );
+      }
       break;
     }
 
@@ -543,9 +702,49 @@ export function buildFurnitureMesh(item: FurnitureItem): THREE.Group {
       } else if (cat?.variant === 'aquarium') {
         group.add(box(w, h * 0.45, d, getWoodMat(), 0, h * 0.225, 0));
         group.add(box(w - 0.04, h * 0.5, d - 0.04, getGlassMat(), 0, h * 0.7, 0));
+      } else if (cat?.variant === 'bed') {
+        const r = Math.min(w, d) / 2;
+        group.add(cyl(r, r, h, 16, getMainMat(), 0, h / 2, 0));
+        group.add(cyl(r * 0.72, r * 0.72, h * 0.65, 16, getWhiteMat(), 0, h * 0.55, 0));
+      } else if (cat?.variant === 'bowl') {
+        const r = Math.min(w / 4, d / 2) * 0.85;
+        group.add(cyl(r, r * 0.82, h, 12, getMainMat(), -w * 0.22, h / 2, 0));
+        group.add(cyl(r, r * 0.82, h, 12, getGlassMat(), w * 0.22, h / 2, 0));
+      } else if (cat?.variant === 'tower') {
+        group.add(box(w, 0.05, d, getMainMat(), 0, 0.025, 0));
+        group.add(cyl(0.055, 0.055, h * 0.75, 10, getWoodMat(), 0, h * 0.4, 0));
+        group.add(box(w * 0.8, 0.06, d * 0.8, getMainMat(), 0, h * 0.8, 0));
       } else {
-        group.add(box(w * 0.75, h * 0.48, d * 0.8, getMainMat(), 0, h * 0.42, 0));
-        group.add(box(w * 0.28, h * 0.36, d * 0.55, getMainMat(), w * 0.38, h * 0.68, 0));
+        // Cachorro / gato fofinho com 4 patinhas, tronco, cabeça, orelhas e rabinho
+        const isCat = cat?.variant === 'cat';
+        const legH = h * 0.34;
+        const legW = Math.max(0.04, w * 0.1);
+        const bodyH = h * 0.34;
+        const bodyY = legH + bodyH / 2;
+        const bodyMat = getMainMat();
+        const legOffsets: Array<[number, number]> = [
+          [-w * 0.22, -d * 0.24],
+          [w * 0.22, -d * 0.24],
+          [-w * 0.22, d * 0.24],
+          [w * 0.22, d * 0.24],
+        ];
+        for (const [lx, lz] of legOffsets) {
+          group.add(box(legW, legH, legW, bodyMat, lx, legH / 2, lz));
+        }
+        // Tronco
+        group.add(box(w * 0.64, bodyH, d * 0.66, bodyMat, 0, bodyY, 0));
+        // Cabeça + focinho
+        const headS = Math.max(0.12, h * 0.38);
+        group.add(box(headS, headS * 0.9, headS * 0.86, bodyMat, w * 0.34, bodyY + bodyH * 0.38, 0));
+        group.add(box(headS * 0.45, headS * 0.36, headS * 0.46, getDarkMat(), w * 0.48, bodyY + bodyH * 0.26, 0));
+        // Orelhas
+        const earH = isCat ? headS * 0.42 : headS * 0.32;
+        group.add(box(headS * 0.24, earH, headS * 0.2, bodyMat, w * 0.31, bodyY + bodyH * 0.92, -headS * 0.26));
+        group.add(box(headS * 0.24, earH, headS * 0.2, bodyMat, w * 0.31, bodyY + bodyH * 0.92, headS * 0.26));
+        // Rabinho
+        const tail = box(w * 0.26, Math.max(0.035, h * 0.1), Math.max(0.035, h * 0.1), bodyMat, -w * 0.4, bodyY + bodyH * 0.25, 0);
+        tail.rotation.z = isCat ? Math.PI / 3 : Math.PI / 5;
+        group.add(tail);
       }
       break;
     }

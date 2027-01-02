@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyJoystickCurve,
   buildSolidWallSegments3D,
   computeSmartSpawn3D,
   computeSpringArmDistForFloor,
@@ -9,8 +10,10 @@ import {
   raycastSpringArm,
   resolveCircleWallCollision,
   resolveSafeFloorPosition,
+  shortestAngleDelta,
   shouldOpenInteractiveDoor,
   shouldUnlockStairZone,
+  smoothCameraLook,
   stepWalkPhysics,
   type StairZone3D,
   type WalkState,
@@ -41,8 +44,9 @@ describe('walkPhysics — Modo Passear estilo Roblox/Fortnite', () => {
     for (let i = 0; i < 60; i++) stepWalkPhysics(s60, input, 1 / 60, []);
     for (let i = 0; i < 120; i++) stepWalkPhysics(s120, input, 1 / 120, []);
 
-    expect(s60.z).toBeCloseTo(s120.z, 3);
-    expect(Math.abs(s60.z)).toBeCloseTo(3.2, 2);
+    expect(s60.z).toBeCloseTo(s120.z, 2);
+    expect(Math.abs(s60.z)).toBeGreaterThan(2.9);
+    expect(Math.abs(s60.z)).toBeLessThanOrEqual(3.21);
   });
 
   it('bloqueia parede sólida mas permite atravessar vão de porta', () => {
@@ -278,5 +282,63 @@ describe('walkPhysics — Multi-andar (v1.4.1)', () => {
     // Ponto em cima da parede direita (x = 2.0m) => empurrado para dentro com folga
     const onWall = resolveSafeFloorPosition({ x: 1.98, z: 0 }, rooms, centerCm, segs);
     expect(Math.abs(onWall.x)).toBeLessThan(1.7);
+  });
+});
+
+describe('walkPhysics — Controles suaves estilo Roblox (v1.4.1-E)', () => {
+  it('aplica zona morta radial de 12%, curva suave e auto-corrida acima de 92%', () => {
+    expect(applyJoystickCurve(0.05, 0.05)).toEqual({ x: 0, y: 0, autoSprint: false });
+    const mid = applyJoystickCurve(0, 0.56);
+    expect(mid.y).toBeGreaterThan(0);
+    expect(mid.y).toBeLessThan(0.56);
+    expect(mid.autoSprint).toBe(false);
+
+    const full = applyJoystickCurve(0, 0.95);
+    expect(full.autoSprint).toBe(true);
+    expect(full.y).toBeGreaterThan(0.85);
+  });
+
+  it('gira avatarYaw pelo caminho mais curto na direção real do movimento em 3ª pessoa', () => {
+    const st = makeState({ yaw: 0, avatarYaw: 0 });
+    // Câmera olha para -Z, mas jogador anda para a direita (+X) -> ângulo alvo = -PI/2
+    for (let i = 0; i < 30; i++) {
+      stepWalkPhysics(
+        st,
+        { moveX: 1, moveForward: 0, run: false, jumpPressed: false },
+        1 / 60,
+        [],
+        0,
+        false,
+      );
+    }
+    expect(st.avatarYaw).toBeCloseTo(-Math.PI / 2, 1);
+
+    // Quando parado, girar a câmera não gira o bonequinho à força
+    st.yaw = Math.PI;
+    stepWalkPhysics(
+      st,
+      { moveX: 0, moveForward: 0, run: false, jumpPressed: false },
+      1 / 60,
+      [],
+      0,
+      false,
+    );
+    expect(st.avatarYaw).toBeCloseTo(-Math.PI / 2, 1);
+
+    expect(shortestAngleDelta(Math.PI - 0.1, -Math.PI + 0.1)).toBeCloseTo(0.2, 3);
+  });
+
+  it('suaviza targetYaw/targetPitch em movimento normal e aplica direto com reducedMotion', () => {
+    const smooth = makeState({ yaw: 0, pitch: 0, targetYaw: 1.0, targetPitch: -0.3 });
+    smoothCameraLook(smooth, 1 / 60, false);
+    expect(smooth.yaw).toBeGreaterThan(0);
+    expect(smooth.yaw).toBeLessThan(1.0);
+    expect(smooth.pitch).toBeLessThan(0);
+    expect(smooth.pitch).toBeGreaterThan(-0.3);
+
+    const instant = makeState({ yaw: 0, pitch: 0, targetYaw: 1.0, targetPitch: -0.3 });
+    smoothCameraLook(instant, 1 / 60, true);
+    expect(instant.yaw).toBe(1.0);
+    expect(instant.pitch).toBe(-0.3);
   });
 });

@@ -16,6 +16,7 @@ import {
 } from '../../types/floorplan';
 import { getFloorplanBounds, polygonCentroid } from '../canvas/geometry';
 import { toWorld3D } from './sceneMath';
+import { applyJoystickCurve } from './walkPhysics';
 
 export interface PlayerPose2D {
   x: number;
@@ -38,7 +39,7 @@ interface WalkHudProps {
   onToggleFly: () => void;
   onJumpChange: (pressed: boolean) => void;
   onDescendChange: (pressed: boolean) => void;
-  onMoveInput: (moveX: number, moveForward: number) => void;
+  onMoveInput: (moveX: number, moveForward: number, autoSprint?: boolean) => void;
   onLookDelta: (deltaYawRad: number, deltaPitchRad: number) => void;
   onPinchZoom: (deltaDistM: number) => void;
   onTeleport: (target: { x: number; z: number }, floorLevel?: FloorLevelNumber) => void;
@@ -66,18 +67,14 @@ export function WalkHud({
   onPinchZoom,
   onTeleport,
 }: WalkHudProps) {
-  const [joyVisual, setJoyVisual] = useState<{
-    active: boolean;
-    originX: number;
-    originY: number;
-    dx: number;
-    dy: number;
-  }>({ active: false, originX: 0, originY: 0, dx: 0, dy: 0 });
+  const [joyActive, setJoyActive] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
 
   const joyPointerId = useRef<number | null>(null);
   const joyOrigin = useRef({ x: 0, y: 0 });
-  const joyMoveRef = useRef({ x: 0, y: 0 });
+  const joyMoveRef = useRef({ x: 0, y: 0, autoSprint: false });
+  const joyBaseRef = useRef<HTMLDivElement | null>(null);
+  const joyKnobRef = useRef<HTMLDivElement | null>(null);
 
   const lookPointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const lastPinchDist = useRef<number | null>(null);
@@ -101,7 +98,7 @@ export function WalkHud({
     };
   }, [running, onMoveInput, onJumpChange, onDescendChange, onToggleRun]);
 
-  // Combina entrada do joystick e do teclado (WASD / Setas)
+  // Combina entrada do joystick (com zona morta + curva suave + auto-corrida) e teclado (WASD / Setas)
   const syncMove = (keySet: Set<string>) => {
     let kx = 0;
     let kf = 0;
@@ -112,9 +109,11 @@ export function WalkHud({
 
     const jx = joyMoveRef.current.x;
     const jf = joyMoveRef.current.y;
-    const mx = Math.abs(jx) > 0.01 ? jx : kx;
-    const mf = Math.abs(jf) > 0.01 ? jf : kf;
-    callbacksRef.current.onMoveInput(mx, mf);
+    const usingJoy = joyPointerId.current !== null && (Math.abs(jx) > 0 || Math.abs(jf) > 0);
+    const mx = usingJoy ? jx : kx;
+    const mf = usingJoy ? jf : kf;
+    const autoSprint = usingJoy ? joyMoveRef.current.autoSprint : false;
+    callbacksRef.current.onMoveInput(mx, mf, autoSprint);
   };
 
   // Suporte completo no PC: WASD / Setas + Shift + Espaço + Q/C (descer ao voar)
@@ -163,8 +162,10 @@ export function WalkHud({
     const handleBlur = () => {
       keysRef.current.clear();
       joyPointerId.current = null;
-      joyMoveRef.current = { x: 0, y: 0 };
-      setJoyVisual({ active: false, originX: 0, originY: 0, dx: 0, dy: 0 });
+      joyMoveRef.current = { x: 0, y: 0, autoSprint: false };
+      setJoyActive(false);
+      if (joyBaseRef.current) joyBaseRef.current.style.opacity = '0';
+      if (joyKnobRef.current) joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
       lookPointers.current.clear();
       lastPinchDist.current = null;
       if (shiftActivatedRunRef.current) {
@@ -173,7 +174,7 @@ export function WalkHud({
           callbacksRef.current.onToggleRun();
         }
       }
-      callbacksRef.current.onMoveInput(0, 0);
+      callbacksRef.current.onMoveInput(0, 0, false);
       callbacksRef.current.onJumpChange(false);
       callbacksRef.current.onDescendChange(false);
     };
@@ -254,19 +255,21 @@ export function WalkHud({
     `${playerCmX + fx * coneLen - rx * coneHalfW},${playerCmY + fy * coneLen - ry * coneHalfW}`,
   ].join(' ');
 
-  // Handlers do Joystick flutuante (metade esquerda)
+  // Handlers do Joystick flutuante (metade esquerda) — ZERO re-render do React durante o arraste!
   const onJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (joyPointerId.current !== null) return;
     joyPointerId.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     joyOrigin.current = { x: e.clientX, y: e.clientY };
-    setJoyVisual({
-      active: true,
-      originX: e.clientX,
-      originY: e.clientY,
-      dx: 0,
-      dy: 0,
-    });
+    joyMoveRef.current = { x: 0, y: 0, autoSprint: false };
+    setJoyActive(true);
+    if (joyBaseRef.current) {
+      joyBaseRef.current.style.transform = `translate3d(${e.clientX - 54}px, ${e.clientY - 54}px, 0px)`;
+      joyBaseRef.current.style.opacity = '1';
+    }
+    if (joyKnobRef.current) {
+      joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+    }
   };
 
   const onJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -278,26 +281,23 @@ export function WalkHud({
     const dx = rawDx * scale;
     const dy = rawDy * scale;
 
-    joyMoveRef.current = {
-      x: dx / JOY_RADIUS,
-      y: -dy / JOY_RADIUS, // para cima = frente (+1)
-    };
+    if (joyKnobRef.current) {
+      joyKnobRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0px)`;
+    }
+
+    const curved = applyJoystickCurve(rawDx / JOY_RADIUS, -rawDy / JOY_RADIUS);
+    joyMoveRef.current = curved;
     syncMove(keysRef.current);
-    setJoyVisual({
-      active: true,
-      originX: joyOrigin.current.x,
-      originY: joyOrigin.current.y,
-      dx,
-      dy,
-    });
   };
 
   const onJoyUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== joyPointerId.current) return;
     joyPointerId.current = null;
-    joyMoveRef.current = { x: 0, y: 0 };
+    joyMoveRef.current = { x: 0, y: 0, autoSprint: false };
     syncMove(keysRef.current);
-    setJoyVisual((prev) => ({ ...prev, active: false, dx: 0, dy: 0 }));
+    setJoyActive(false);
+    if (joyBaseRef.current) joyBaseRef.current.style.opacity = '0';
+    if (joyKnobRef.current) joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
   };
 
   const computeTwoPointerDist = () => {
@@ -348,13 +348,12 @@ export function WalkHud({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 select-none">
-      {/* Metade esquerda: Joystick flutuante dinâmico */}
+      {/* Metade esquerda: Joystick flutuante até a borda inferior (abaixo dos botões flutuantes) */}
       <div
-        className="pointer-events-auto absolute left-0 w-1/2"
+        className="pointer-events-auto absolute bottom-0 left-0 w-1/2"
         style={{
           touchAction: 'none',
           top: 'max(3.5rem, calc(env(safe-area-inset-top, 0px) + 3.25rem))',
-          bottom: 'max(5rem, calc(env(safe-area-inset-bottom, 0px) + 4.5rem))',
         }}
         onPointerDown={onJoyDown}
         onPointerMove={onJoyMove}
@@ -363,13 +362,12 @@ export function WalkHud({
         aria-label="Controle para andar"
       />
 
-      {/* Metade direita: Olhar 360° e pinça para aproximar */}
+      {/* Metade direita: Olhar 360° e pinça até a borda inferior (abaixo dos botões flutuantes) */}
       <div
-        className="pointer-events-auto absolute right-0 w-1/2"
+        className="pointer-events-auto absolute right-0 bottom-0 w-1/2"
         style={{
           touchAction: 'none',
           top: 'max(3.5rem, calc(env(safe-area-inset-top, 0px) + 3.25rem))',
-          bottom: 'max(5rem, calc(env(safe-area-inset-bottom, 0px) + 4.5rem))',
         }}
         onPointerDown={onLookDown}
         onPointerMove={onLookMove}
@@ -378,33 +376,32 @@ export function WalkHud({
         aria-label="Arraste para olhar ao redor"
       />
 
-      {/* Visual do joystick flutuante (aparece onde o polegar tocou) */}
-      {joyVisual.active && (
+      {/* Visual do joystick flutuante (atualizado direto via refs DOM, 0 re-renders no arraste) */}
+      <div
+        ref={joyBaseRef}
+        className="pointer-events-none fixed top-0 left-0 z-30 flex items-center justify-center rounded-full border-2 will-change-transform"
+        style={{
+          width: 108,
+          height: 108,
+          opacity: 0,
+          backgroundColor: 'rgba(29, 78, 107, 0.22)',
+          borderColor: 'rgba(255, 255, 255, 0.72)',
+          backdropFilter: 'blur(4px)',
+          transition: 'opacity 90ms ease',
+        }}
+      >
         <div
-          className="pointer-events-none fixed z-30 flex items-center justify-center rounded-full border-2"
+          ref={joyKnobRef}
+          className="h-12 w-12 rounded-full border-2 shadow-lg will-change-transform"
           style={{
-            left: joyVisual.originX - 54,
-            top: joyVisual.originY - 54,
-            width: 108,
-            height: 108,
-            backgroundColor: 'rgba(29, 78, 107, 0.22)',
-            borderColor: 'rgba(255, 255, 255, 0.72)',
-            backdropFilter: 'blur(4px)',
+            backgroundColor: 'rgba(255, 255, 255, 0.92)',
+            borderColor: '#1D4E6B',
           }}
-        >
-          <div
-            className="h-12 w-12 rounded-full border-2 shadow-lg"
-            style={{
-              transform: `translate(${joyVisual.dx}px, ${joyVisual.dy}px)`,
-              backgroundColor: 'rgba(255, 255, 255, 0.9)',
-              borderColor: '#1D4E6B',
-            }}
-          />
-        </div>
-      )}
+        />
+      </div>
 
       {/* Guia discreto no lado esquerdo quando parado */}
-      {!joyVisual.active && (
+      {!joyActive && (
         <div
           className="pointer-events-none fixed z-20 flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed opacity-55"
           style={{

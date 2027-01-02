@@ -105,7 +105,7 @@ export const FURNITURE_CATEGORY_FULL_LABELS: Record<FurnitureCategory, string> =
   banheiro: 'Banheiro',
   lazer: 'Churrasco & Lazer',
   garagem: 'Carros & Garagem',
-  pessoas: 'Pessoas & Pets',
+  pessoas: 'Pessoas e Animais',
   decoracao: 'Tapetes & Decoração',
   coberturas: 'Telhados & Coberturas',
 };
@@ -114,10 +114,10 @@ export const FURNITURE_CATEGORIES: FurnitureCategory[] = [
   'quarto',
   'sala',
   'cozinha',
+  'pessoas',
   'banheiro',
   'lazer',
   'garagem',
-  'pessoas',
   'decoracao',
   'coberturas',
 ];
@@ -569,7 +569,7 @@ const RAW_GROUPS: RawSubgroup[] = [
     label: 'Atividades em Casa',
     items: [
       ['pessoa-sofa', 'Sentada no sofá', 58, 62, 118, '#6E8BA3', 'person', 'seated'],
-      ['pessoa-gamer', 'Gamer no PC', 62, 62, 122, '#D95D39', 'person', 'gamer'],
+      ['pessoa-gamer', 'Jogando no computador', 62, 62, 122, '#D95D39', 'person', 'gamer'],
       ['pessoa-cozinhando', 'Cozinhando', 56, 42, 170, '#E8E3D8', 'person', 'chef'],
       ['pessoa-dormindo', 'Dormindo / deitada', 175, 56, 36, '#7F9BB2', 'person', 'lying'],
       ['pessoa-estudando', 'Estudando', 58, 56, 118, '#639B6D', 'person', 'seated'],
@@ -579,12 +579,12 @@ const RAW_GROUPS: RawSubgroup[] = [
   {
     category: 'pessoas',
     id: 'p-lazer',
-    label: 'Lazer & Esporte',
+    label: 'Lazer e Esporte',
     items: [
       ['pessoa-nadando', 'Nadando na piscina', 165, 55, 22, '#D98C4A', 'person', 'swim'],
       ['pessoa-sol', 'Tomando sol', 175, 55, 34, '#E5B94C', 'person', 'lying'],
       ['pessoa-bola', 'Jogando bola', 68, 52, 165, '#3E7B5B', 'person', 'sport'],
-      ['pessoa-bike', 'Andando de bike', 175, 58, 152, '#5D8AA8', 'moto', 'bike'],
+      ['pessoa-bike', 'Andando de bicicleta', 175, 58, 152, '#5D8AA8', 'moto', 'bike'],
       ['pessoa-churrasco', 'Churrasqueiro', 60, 44, 176, '#C14A42', 'person', 'chef'],
       ['pessoa-violao', 'Tocando violão', 64, 52, 122, '#B8926A', 'person', 'seated'],
     ],
@@ -592,13 +592,13 @@ const RAW_GROUPS: RawSubgroup[] = [
   {
     category: 'pessoas',
     id: 'p-pets',
-    label: 'Pets & Animais',
+    label: 'Animais de Estimação',
     items: [
       ['cachorro-grande', 'Cachorro grande', 95, 42, 68, '#B88D63', 'pet', 'dog'],
       ['cachorro-pequeno', 'Cachorro pequeno', 58, 30, 36, '#D8BA92', 'pet', 'dog'],
       ['gato-pet', 'Gato', 48, 26, 28, '#9DA6AD', 'pet', 'cat'],
       ['casinha-cachorro', 'Casinha de cachorro', 95, 80, 88, '#C17A5C', 'pet', 'house'],
-      ['caminha-pet', 'Caminha pet', 75, 60, 22, '#8AA88E', 'pet', 'bed'],
+      ['caminha-pet', 'Caminha de animal', 75, 60, 22, '#8AA88E', 'pet', 'bed'],
       ['comedouro-pet', 'Comedouro / água', 50, 28, 16, '#7F9BB2', 'pet', 'bowl'],
       ['arranhador-gato', 'Arranhador de gato', 55, 55, 115, '#D8C9B5', 'pet', 'tower'],
       ['gaiola-passaro', 'Viveiro / passarinho', 65, 65, 130, '#DCE4E8', 'pet', 'aquarium'],
