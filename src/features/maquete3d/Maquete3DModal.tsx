@@ -17,7 +17,11 @@ import {
   Sunset,
   X,
 } from 'lucide-react';
-import type { FloorLevelNumber, FloorplanProject } from '../../types/floorplan';
+import {
+  getProjectFloors,
+  type FloorLevelNumber,
+  type FloorplanProject,
+} from '../../types/floorplan';
 import { computeBrazilSunState } from '../sun/sunMath';
 import { SunControlBar } from '../sun/SunControlBar';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
@@ -42,19 +46,26 @@ import {
 } from './sceneMath';
 import {
   computeSmartSpawn3D,
+  computeSpringArmDistForFloor,
   createAvatarMesh,
   DEFAULT_CAM_DIST,
+  evaluateStairTransitionY,
   EYE_HEIGHT_M,
+  findMatchingStairZone,
   frameEase,
   HEAD_HEIGHT_M,
   MAX_CAM_DIST,
   MAX_PITCH_RAD,
   MIN_CAM_DIST,
   MIN_PITCH_RAD,
-  raycastSpringArm,
+  resolveSafeFloorPosition,
+  shouldOpenInteractiveDoor,
+  shouldUnlockStairZone,
   stepWalkPhysics,
   type AvatarController,
   type SolidSegment2D,
+  type StairLockState,
+  type StairTransitionState,
   type StairZone3D,
   type WalkInput,
   type WalkState,
@@ -116,7 +127,8 @@ export default function Maquete3DModal({
   const floorHeightsMRef = useRef<Record<number, number>>({ 1: cmToMeters(project.heightCm || 280) });
   const stairZonesRef = useRef<StairZone3D[]>([]);
   const currentWalkFloorRef = useRef<FloorLevelNumber>(1);
-  const stairCooldownRef = useRef(0);
+  const stairTransitionRef = useRef<StairTransitionState | null>(null);
+  const stairLockedRef = useRef<StairLockState | null>(null);
 
   const modeRef = useRef<ViewMode3D>('maquete');
   const firstPersonRef = useRef(false);
@@ -203,6 +215,10 @@ export default function Maquete3DModal({
         camera.updateProjectionMatrix();
 
         const spawn = computeSmartSpawn3D(proj, curCenter, solidSegmentsRef.current);
+        stairTransitionRef.current = null;
+        stairLockedRef.current = null;
+        currentWalkFloorRef.current = 1;
+        setCurrentWalkFloor(1);
         walkStateRef.current = {
           x: spawn.x,
           y: 0,
@@ -212,6 +228,7 @@ export default function Maquete3DModal({
           pitch: -0.14,
           grounded: true,
           flying: flyingRef.current,
+          currentFloor: 1,
         };
         camDistRef.current = DEFAULT_CAM_DIST;
         smoothCamDistRef.current = DEFAULT_CAM_DIST;
@@ -423,44 +440,80 @@ export default function Maquete3DModal({
 
         const speed = stepWalkPhysics(st, walkInputRef.current, dt, activeSegments, groundYM);
 
-        // Transição suave entre andares ao caminhar por escadas
-        if (stairCooldownRef.current > 0) {
-          stairCooldownRef.current = Math.max(0, stairCooldownRef.current - dt);
-        } else if (!st.flying && stairZonesRef.current.length > 0 && speed > 0.4) {
-          for (const sz of stairZonesRef.current) {
-            const dist = Math.hypot(st.x - sz.x, st.z - sz.z);
-            if (dist <= sz.radiusM) {
-              if (curFloor === sz.floorFrom) {
-                const nextFloor = sz.floorTo as FloorLevelNumber;
+        // Transição suave entre andares ao caminhar por escadas ou elevadores (sem teleporte nem ping-pong)
+        const activeTransition = stairTransitionRef.current;
+        if (activeTransition) {
+          if (st.flying) {
+            stairTransitionRef.current = null;
+          } else {
+            activeTransition.elapsed += dt;
+            const { y: interpY, done } = evaluateStairTransitionY(activeTransition);
+            st.y = interpY;
+            st.vy = 0;
+            st.grounded = true;
+            if (done) {
+              const nextFloor = activeTransition.toFloor as FloorLevelNumber;
+              currentWalkFloorRef.current = nextFloor;
+              st.currentFloor = nextFloor;
+              stairLockedRef.current = {
+                x: activeTransition.zoneX,
+                z: activeTransition.zoneZ,
+                exitRadiusM: activeTransition.exitRadiusM,
+              };
+              stairTransitionRef.current = null;
+              setCurrentWalkFloor(nextFloor);
+            }
+          }
+        } else {
+          const locked = stairLockedRef.current;
+          if (locked && shouldUnlockStairZone(st.x, st.z, locked)) {
+            stairLockedRef.current = null;
+          }
+          if (!stairLockedRef.current && !st.flying && stairZonesRef.current.length > 0 && speed > 0.25) {
+            const match = findMatchingStairZone(st.x, st.z, curFloor, stairZonesRef.current);
+            if (match) {
+              const { zone, toFloor, targetY } = match;
+              const duration = reducedMotionRef.current ? 0 : 0.48;
+              if (duration === 0) {
+                const nextFloor = toFloor as FloorLevelNumber;
                 currentWalkFloorRef.current = nextFloor;
                 st.currentFloor = nextFloor;
-                st.y = sz.topY;
+                st.y = targetY;
                 st.vy = 0;
                 st.grounded = true;
-                stairCooldownRef.current = 1.1;
+                stairLockedRef.current = {
+                  x: zone.x,
+                  z: zone.z,
+                  exitRadiusM: zone.radiusM + 0.35,
+                };
                 setCurrentWalkFloor(nextFloor);
-                break;
-              }
-              if (curFloor === sz.floorTo) {
-                const nextFloor = sz.floorFrom as FloorLevelNumber;
-                currentWalkFloorRef.current = nextFloor;
-                st.currentFloor = nextFloor;
-                st.y = sz.baseY;
-                st.vy = 0;
-                st.grounded = true;
-                stairCooldownRef.current = 1.1;
-                setCurrentWalkFloor(nextFloor);
-                break;
+              } else {
+                stairTransitionRef.current = {
+                  fromFloor: curFloor,
+                  toFloor,
+                  startY: st.y,
+                  targetY,
+                  elapsed: 0,
+                  duration,
+                  zoneX: zone.x,
+                  zoneZ: zone.z,
+                  exitRadiusM: zone.radiusM + 0.35,
+                };
               }
             }
           }
         }
 
-        // Luz interna acompanha o cômodo e o andar atual do jogador no Modo Passear
+        // Luz interna acompanha o cômodo e o andar atual sem alocar Vector3 por frame
         const interiorLight = interiorLightRef.current;
         if (interiorLight) {
-          const lightY = (floorElevationsMRef.current[currentWalkFloorRef.current] ?? 0) + Math.max(1.8, curFloorH - 0.35);
-          interiorLight.position.lerp(new THREE.Vector3(st.x, lightY, st.z), frameEase(0.18, dt));
+          const lightY =
+            (floorElevationsMRef.current[currentWalkFloorRef.current] ?? 0) +
+            Math.max(1.8, curFloorH - 0.35);
+          const lk = frameEase(0.18, dt);
+          interiorLight.position.x += (st.x - interiorLight.position.x) * lk;
+          interiorLight.position.y += (lightY - interiorLight.position.y) * lk;
+          interiorLight.position.z += (st.z - interiorLight.position.z) * lk;
         }
 
         // Bonequinho animado
@@ -469,7 +522,7 @@ export default function Maquete3DModal({
         avatar.group.visible = !firstPersonRef.current;
         avatar.updateAnimation(speed, st.grounded, elapsed, dt, reducedMotionRef.current);
 
-        // Câmera 1ª ou 3ª pessoa com Spring-Arm anti-parede
+        // Câmera 1ª ou 3ª pessoa com Spring-Arm anti-parede do andar atual
         const cosP = Math.cos(st.pitch);
         const sinP = Math.sin(st.pitch);
         if (firstPersonRef.current) {
@@ -482,31 +535,41 @@ export default function Maquete3DModal({
           const backX = Math.sin(st.yaw) * cosP;
           const backZ = Math.cos(st.yaw) * cosP;
           const targetY = st.y + HEAD_HEIGHT_M;
-          const safeDist =
-            st.y >= wallHeightMRef.current
-              ? camDistRef.current
-              : raycastSpringArm(
-                  st.x,
-                  st.z,
-                  backX,
-                  backZ,
-                  camDistRef.current,
-                  solidSegmentsRef.current,
-                );
+          const safeDist = computeSpringArmDistForFloor(
+            st.x,
+            st.y,
+            st.z,
+            backX,
+            backZ,
+            camDistRef.current,
+            groundYM,
+            curFloorH,
+            activeSegments,
+          );
           smoothCamDistRef.current += (safeDist - smoothCamDistRef.current) * frameEase(0.24, dt);
           const dist = smoothCamDistRef.current;
           const camX = st.x + backX * dist;
           const camZ = st.z + backZ * dist;
-          const camY = Math.max(0.28, targetY - sinP * dist + 0.32);
+          const camY = Math.max(groundYM + 0.28, targetY - sinP * dist + 0.32);
           camera.position.set(camX, camY, camZ);
           camera.lookAt(st.x, targetY - 0.14, st.z);
         }
 
-        // Portas e portões abrem automaticamente ao chegar perto
+        // Portas e portões abrem automaticamente apenas no andar atual
         const doorK = frameEase(0.14, dt);
+        const doorFloorNow = currentWalkFloorRef.current;
         for (const door of interactiveDoorsRef.current) {
-          const distToPlayer = Math.hypot(door.x - st.x, door.z - st.z);
-          const targetOpen = distToPlayer <= door.triggerRadius ? 1 : 0;
+          const targetOpen = shouldOpenInteractiveDoor(
+            door.floor,
+            doorFloorNow,
+            door.x,
+            door.z,
+            st.x,
+            st.z,
+            door.triggerRadius,
+          )
+            ? 1
+            : 0;
           door.openFactor += (targetOpen - door.openFactor) * doorK;
 
           if (door.kind === 'swing' && door.pivotA && door.openRotA !== undefined) {
@@ -894,11 +957,25 @@ export default function Maquete3DModal({
     (target: { x: number; z: number }, floorLevel?: FloorLevelNumber) => {
       const nextFloor = floorLevel ?? currentWalkFloorRef.current;
       const groundYM = floorElevationsMRef.current[nextFloor] ?? 0;
+      const targetSegments =
+        solidSegmentsByFloorRef.current[nextFloor] ?? solidSegmentsRef.current;
+      const targetFloorData = getProjectFloors(projectRef.current).find(
+        (f) => f.level === nextFloor,
+      );
+      const safePos = resolveSafeFloorPosition(
+        target,
+        targetFloorData?.rooms ?? [],
+        centerCmRef.current,
+        targetSegments,
+      );
+
+      stairTransitionRef.current = null;
+      stairLockedRef.current = null;
       currentWalkFloorRef.current = nextFloor;
       setCurrentWalkFloor(nextFloor);
       const st = walkStateRef.current;
-      st.x = target.x;
-      st.z = target.z;
+      st.x = safePos.x;
+      st.z = safePos.z;
       st.y = groundYM;
       st.vy = 0;
       st.grounded = true;
@@ -918,32 +995,26 @@ export default function Maquete3DModal({
       className="fixed inset-0 z-50 flex flex-col"
       style={{ backgroundColor: isDark ? '#13293D' : '#ECE7DC' }}
     >
-      {/* Topo compacto da maquete (cabe com folga em 390px em pé e deitado) */}
+      {/* Topo compacto da maquete (máximo 5 botões confortáveis em 360px/390px) */}
       <div
-        className="pointer-events-none fixed top-0 right-0 left-0 z-20 flex items-center justify-between gap-1 px-2 py-1.5"
+        className="pointer-events-none fixed top-0 right-0 left-0 z-20 flex items-center justify-between gap-1.5 px-2.5 py-1.5"
         style={{ paddingTop: 'max(0.45rem, env(safe-area-inset-top, 0px))' }}
       >
         <div
-          className={`pointer-events-auto flex min-w-0 items-center gap-1.5 rounded-2xl border px-2.5 py-2 shadow-sm backdrop-blur-md ${
-            mode === 'passear' ? 'hidden max-w-[110px] sm:flex' : 'max-w-[116px] sm:max-w-xs'
-          }`}
+          className="pointer-events-auto hidden min-w-0 max-w-xs items-center gap-1.5 rounded-2xl border px-2.5 py-2 shadow-sm backdrop-blur-md sm:flex"
           style={{
             backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
             borderColor: 'var(--borda)',
           }}
         >
           <Box className="h-4 w-4 shrink-0" style={{ color: 'var(--primaria)' }} aria-hidden="true" />
-          <span className="truncate text-[11px] font-bold sm:text-xs">{project.nome}</span>
+          <span className="truncate text-xs font-bold">{project.nome}</span>
         </div>
 
-        <div
-          className={`pointer-events-auto flex items-center gap-1 ${
-            mode === 'passear' ? 'ml-auto' : ''
-          }`}
-        >
+        <div className="pointer-events-auto ml-auto flex items-center gap-1.5">
           {!webglError && (
             <>
-              {/* Botão direto de 1 toque para Mostrar / Esconder telhado */}
+              {/* 1. Mostrar / Esconder telhado */}
               <button
                 id="botao-visibilidade-telhado-3d"
                 type="button"
@@ -970,7 +1041,7 @@ export default function Maquete3DModal({
                     ? 'Esconder telhado'
                     : 'Mostrar telhado'
                 }
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2.5 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
                   backgroundColor:
                     roof.visible && roof.style !== 'nenhum'
@@ -991,37 +1062,12 @@ export default function Maquete3DModal({
                 ) : (
                   <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
                 )}
-                {mode !== 'passear' && (
-                  <span className="hidden min-[520px]:inline">
-                    {roof.visible && roof.style !== 'nenhum' ? 'Esconder' : 'Telhado'}
-                  </span>
-                )}
+                <span className="hidden min-[520px]:inline">
+                  {roof.visible && roof.style !== 'nenhum' ? 'Esconder' : 'Telhado'}
+                </span>
               </button>
 
-              <button
-                id="botao-telhado-3d"
-                type="button"
-                onClick={() => {
-                  setRoofOpen((prev) => !prev);
-                  setSunOpen(false);
-                }}
-                aria-pressed={roofOpen}
-                aria-label="Opções de telhado"
-                title="Estilo e cor do telhado"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
-                style={{
-                  backgroundColor: roofOpen
-                    ? 'var(--primaria)'
-                    : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
-                  borderColor: roofOpen ? 'var(--primaria)' : 'var(--borda)',
-                  color: roofOpen ? '#FFFFFF' : 'var(--primaria)',
-                }}
-              >
-                <Home className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {mode !== 'passear' && <span className="hidden min-[460px]:inline">Estilo</span>}
-              </button>
-
-              {/* Botão rápido de 1 toque: Manhã / Tarde / Noite */}
+              {/* 2. Dia / Noite (Manhã / Tarde / Noite) */}
               <button
                 id="botao-periodo-3d"
                 type="button"
@@ -1046,7 +1092,7 @@ export default function Maquete3DModal({
                       ? 'Tarde — tocar para Noite'
                       : 'Noite — tocar para Manhã'
                 }
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2.5 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
                   backgroundColor:
                     timePreset === 'noite'
@@ -1070,40 +1116,12 @@ export default function Maquete3DModal({
                 ) : (
                   <Moon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 )}
-                {mode !== 'passear' && (
-                  <span className="hidden min-[520px]:inline">
-                    {timePreset === 'manha' ? 'Manhã' : timePreset === 'tarde' ? 'Tarde' : 'Noite'}
-                  </span>
-                )}
+                <span className="hidden min-[520px]:inline">
+                  {timePreset === 'manha' ? 'Manhã' : timePreset === 'tarde' ? 'Tarde' : 'Noite'}
+                </span>
               </button>
 
-              {mode !== 'passear' && (
-                <button
-                  id="botao-sol-3d"
-                  type="button"
-                  onClick={() => {
-                    setSunOpen((prev) => !prev);
-                    setRoofOpen(false);
-                    if (timePreset === 'noite') {
-                      setTimePreset('manha');
-                    }
-                  }}
-                  aria-pressed={sunOpen}
-                  aria-label="Simulador de sol"
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
-                  style={{
-                    backgroundColor: sunOpen
-                      ? '#D95D39'
-                      : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
-                    borderColor: sunOpen ? '#D95D39' : 'var(--borda)',
-                    color: sunOpen ? '#FFFFFF' : 'var(--terracota)',
-                  }}
-                >
-                  <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="hidden min-[460px]:inline">Sol</span>
-                </button>
-              )}
-
+              {/* 3. Deitar / Em pé */}
               <button
                 id="botao-deitar-3d"
                 type="button"
@@ -1111,41 +1129,41 @@ export default function Maquete3DModal({
                 aria-pressed={isLandscape}
                 aria-label={isLandscape ? 'Voltar tela em pé' : 'Deitar tela'}
                 title={isLandscape ? 'Em pé' : 'Deitar tela'}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2.5 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
                   backgroundColor: isLandscape
                     ? 'var(--primaria)'
                     : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
                   borderColor: isLandscape ? 'var(--primaria)' : 'var(--borda)',
-                  color: isLandscape ? '#FFFFFF' : 'var(--texto)',
+                  color: isLandscape ? 'var(--primaria-texto)' : 'var(--texto)',
                 }}
               >
                 <Smartphone
                   className={`h-4 w-4 shrink-0 transition-transform ${isLandscape ? '' : 'rotate-90'}`}
                   aria-hidden="true"
                 />
-                {mode !== 'passear' && (
-                  <span className="hidden sm:inline">{isLandscape ? 'Em pé' : 'Deitar'}</span>
-                )}
+                <span className="hidden sm:inline">{isLandscape ? 'Em pé' : 'Deitar'}</span>
               </button>
 
+              {/* 4. Foto */}
               <button
                 id="botao-foto-3d"
                 type="button"
                 onClick={() => void handlePhoto3D()}
                 aria-label="Salvar foto 3D"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl px-2 text-[11px] font-bold whitespace-nowrap shadow-sm transition active:scale-95"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl px-2.5 text-[11px] font-bold whitespace-nowrap shadow-sm transition active:scale-95"
                 style={{
                   backgroundColor: 'var(--terracota)',
                   color: '#FFFFFF',
                 }}
               >
                 <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {mode !== 'passear' && <span>Foto</span>}
+                <span>Foto</span>
               </button>
             </>
           )}
 
+          {/* 5. Fechar */}
           <button
             id="botao-fechar-3d"
             type="button"
@@ -1176,7 +1194,7 @@ export default function Maquete3DModal({
                 type="button"
                 onClick={handleClose}
                 className="mt-4 min-h-[44px] w-full rounded-2xl py-2.5 text-xs font-bold"
-                style={{ backgroundColor: 'var(--primaria)', color: '#FFFFFF' }}
+                style={{ backgroundColor: 'var(--primaria)', color: 'var(--primaria-texto)' }}
               >
                 Voltar para a prancheta
               </button>
@@ -1246,6 +1264,60 @@ export default function Maquete3DModal({
                 onTogglePlay={() => setSunPlaying((p) => !p)}
                 onRotateNorth={rotateNorth45}
               />
+            )}
+
+            {/* Painel inferior recolhível: Estilo do telhado e Simulador de sol */}
+            {mode !== 'passear' && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  id="botao-telhado-3d"
+                  type="button"
+                  onClick={() => {
+                    setRoofOpen((prev) => !prev);
+                    setSunOpen(false);
+                  }}
+                  aria-pressed={roofOpen}
+                  aria-label="Opções de telhado"
+                  title="Estilo e cor do telhado"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 text-xs font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                  style={{
+                    backgroundColor: roofOpen
+                      ? 'var(--primaria)'
+                      : 'color-mix(in srgb, var(--bg-superficie) 92%, transparent)',
+                    borderColor: roofOpen ? 'var(--primaria)' : 'var(--borda-forte)',
+                    color: roofOpen ? 'var(--primaria-texto)' : 'var(--primaria)',
+                  }}
+                >
+                  <Home className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Estilo do telhado</span>
+                </button>
+
+                <button
+                  id="botao-sol-3d"
+                  type="button"
+                  onClick={() => {
+                    setSunOpen((prev) => !prev);
+                    setRoofOpen(false);
+                    if (timePreset === 'noite') {
+                      setTimePreset('manha');
+                    }
+                  }}
+                  aria-pressed={sunOpen}
+                  aria-label="Simulador de sol"
+                  title="Ajustar posição do sol"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border px-3 text-xs font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                  style={{
+                    backgroundColor: sunOpen
+                      ? '#D95D39'
+                      : 'color-mix(in srgb, var(--bg-superficie) 92%, transparent)',
+                    borderColor: sunOpen ? '#D95D39' : 'var(--borda-forte)',
+                    color: sunOpen ? '#FFFFFF' : 'var(--terracota)',
+                  }}
+                >
+                  <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Sol</span>
+                </button>
+              </div>
             )}
 
             {/* 3 modos: Maquete / Corte / Passear */}

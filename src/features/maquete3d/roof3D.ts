@@ -46,9 +46,9 @@ function buildCeilingGroup(
   footprintCenterCm: Point,
   innerW: number,
   innerD: number,
+  ceilingMat: THREE.MeshStandardMaterial,
 ): THREE.Group {
   const ceilingGroup = new THREE.Group();
-  const ceilingMat = makeCeilingMaterial();
   const validRooms = project.rooms.filter((r) => r.polygon.length >= 3);
 
   const relOffsetX = cmToMeters(centerCm.x - footprintCenterCm.x);
@@ -153,13 +153,14 @@ function buildGableRoof(
   // Pequena viga lateral de vedação entre beiral e topo da parede frontal/traseira
   const eavesSealH = Math.max(0.08, ridgeH - wallSlopeH + 0.04);
   if (eavesSealH > 0.08) {
-    const eavesSealGeo = new THREE.BoxGeometry(gableX * 2 + 0.08, 0.1, 0.16);
+    const eavesSealGeo = new THREE.BoxGeometry(gableX * 2 + 0.08, eavesSealH, 0.16);
+    const sealY = eavesSealH / 2 - 0.02;
     const frontSeal = new THREE.Mesh(eavesSealGeo, gableMat);
-    frontSeal.position.set(0, 0.03, innerHalfD - 0.06);
+    frontSeal.position.set(0, sealY, innerHalfD - 0.06);
     g.add(frontSeal);
 
     const backSeal = new THREE.Mesh(eavesSealGeo, gableMat);
-    backSeal.position.set(0, 0.03, -innerHalfD + 0.06);
+    backSeal.position.set(0, sealY, -innerHalfD + 0.06);
     g.add(backSeal);
   }
 
@@ -295,9 +296,10 @@ export function buildRoofMesh(
   group.position.set(pos.x, baseY, pos.z);
 
   const roofMat = makeRoofMaterial(roof.color, roof.style);
+  const ceilingMat = makeCeilingMaterial();
 
   // Forro/laje inferior contínua fechando todo o teto interno dos cômodos
-  group.add(buildCeilingGroup(project, centerCm, footprint.centerCm, innerW, innerD));
+  group.add(buildCeilingGroup(project, centerCm, footprint.centerCm, innerW, innerD, ceilingMat));
 
   switch (roof.style) {
     case 'duas-aguas':
@@ -317,17 +319,17 @@ export function buildRoofMesh(
       );
       cone.rotation.y = Math.PI / 4;
       cone.scale.set(w / maxDim, 1, d / maxDim);
-      cone.position.y = ridgeH / 2 - 0.01;
+      cone.position.y = ridgeH / 2 + 0.02;
       cone.castShadow = true;
       cone.receiveShadow = true;
       group.add(cone);
 
-      // Laje de beiral fechando a base da pirâmide sem frestas
+      // Laje de beiral posicionada acima do forro interno (y = -0.01) para eliminar Z-fighting
       const soffit = new THREE.Mesh(
-        new THREE.BoxGeometry(w, 0.06, d),
-        makeCeilingMaterial(),
+        new THREE.BoxGeometry(w, 0.04, d),
+        ceilingMat,
       );
-      soffit.position.y = -0.02;
+      soffit.position.y = 0.025;
       soffit.receiveShadow = true;
       group.add(soffit);
       break;

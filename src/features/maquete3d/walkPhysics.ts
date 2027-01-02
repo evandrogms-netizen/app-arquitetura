@@ -58,6 +58,88 @@ export interface WalkInput {
   descendPressed?: boolean;
 }
 
+export interface StairTransitionState {
+  fromFloor: number;
+  toFloor: number;
+  startY: number;
+  targetY: number;
+  elapsed: number;
+  duration: number;
+  zoneX: number;
+  zoneZ: number;
+  exitRadiusM: number;
+}
+
+export interface StairLockState {
+  x: number;
+  z: number;
+  exitRadiusM: number;
+}
+
+/** Detecta móveis de circulação vertical (escada ou elevador) para conectar andares no 3D */
+export function isVerticalConnector(catalogId: string, name: string): boolean {
+  const label = `${catalogId} ${name}`.toLowerCase();
+  return (
+    label.includes('escada') ||
+    label.includes('stair') ||
+    label.includes('elevador') ||
+    label.includes('elevator')
+  );
+}
+
+/** Só abre portas/portões do andar em que o jogador está no momento */
+export function shouldOpenInteractiveDoor(
+  doorFloor: number,
+  currentFloor: number,
+  doorX: number,
+  doorZ: number,
+  playerX: number,
+  playerZ: number,
+  triggerRadius: number,
+): boolean {
+  if (doorFloor !== currentFloor) return false;
+  return Math.hypot(doorX - playerX, doorZ - playerZ) <= triggerRadius;
+}
+
+/** Verifica se um ponto está dentro de alguma zona de escada/elevador do andar atual */
+export function findMatchingStairZone(
+  x: number,
+  z: number,
+  currentFloor: number,
+  zones: StairZone3D[],
+): { zone: StairZone3D; toFloor: number; targetY: number } | null {
+  for (const sz of zones) {
+    const dist = Math.hypot(x - sz.x, z - sz.z);
+    if (dist > sz.radiusM) continue;
+    if (currentFloor === sz.floorFrom) {
+      return { zone: sz, toFloor: sz.floorTo, targetY: sz.topY };
+    }
+    if (currentFloor === sz.floorTo) {
+      return { zone: sz, toFloor: sz.floorFrom, targetY: sz.baseY };
+    }
+  }
+  return null;
+}
+
+/** Interpolação suave (smoothstep) de altura ao subir/descer escada ou elevador */
+export function evaluateStairTransitionY(tr: StairTransitionState): { y: number; done: boolean } {
+  const t = tr.duration > 0 ? Math.min(1, tr.elapsed / tr.duration) : 1;
+  const smooth = t * t * (3 - 2 * t);
+  return {
+    y: tr.startY + (tr.targetY - tr.startY) * smooth,
+    done: t >= 1,
+  };
+}
+
+/** Só libera a escada/elevador novamente depois que o jogador sair do raio (evita ping-pong) */
+export function shouldUnlockStairZone(
+  x: number,
+  z: number,
+  lock: StairLockState,
+): boolean {
+  return Math.hypot(x - lock.x, z - lock.z) > lock.exitRadiusM;
+}
+
 /** Lerp independente de FPS (funciona igual em 60 Hz e 120 Hz no Galaxy S20) */
 export function frameEase(easeAt60Hz: number, dt: number): number {
   return 1 - Math.pow(1 - easeAt60Hz, Math.max(0, dt) * 60);
@@ -168,6 +250,25 @@ export function raycastSpringArm(
   return Math.min(maxDist, Math.max(0.14, best));
 }
 
+/** Spring-Arm consciente do andar atual: só desliga raycast acima do pé-direito do andar atual */
+export function computeSpringArmDistForFloor(
+  x: number,
+  y: number,
+  z: number,
+  backX: number,
+  backZ: number,
+  maxDist: number,
+  groundYM: number,
+  floorHeightM: number,
+  activeFloorSegments: SolidSegment2D[],
+  wallBufferM = 0.28,
+): number {
+  if (y >= groundYM + floorHeightM) {
+    return maxDist;
+  }
+  return raycastSpringArm(x, z, backX, backZ, maxDist, activeFloorSegments, wallBufferM);
+}
+
 /** Spawn inteligente no centro do maior cômodo fechado (seguro também em polígonos côncavos) */
 export function computeSmartSpawn3D(
   project: Pick<FloorplanProject, 'rooms'>,
@@ -230,6 +331,38 @@ export function computeSmartSpawn3D(
     world = resolveCircleWallCollision(world.x, world.z, PLAYER_RADIUS_M, segments);
   }
   return { x: world.x, z: world.z, yaw: 0 };
+}
+
+/**
+ * Ao trocar de andar, garante que o jogador nunca nasça dentro de parede nem fora da casa:
+ * se o ponto estiver fora de todos os cômodos do andar de destino (e houver cômodos),
+ * spawna no maior cômodo; em seguida resolve colisão contra as paredes do andar de destino.
+ */
+export function resolveSafeFloorPosition(
+  target: { x: number; z: number },
+  targetRooms: FloorplanProject['rooms'],
+  centerCm: Point,
+  targetSegments: SolidSegment2D[],
+): { x: number; z: number } {
+  let tx = target.x;
+  let tz = target.z;
+
+  if (targetRooms.length > 0) {
+    const targetCm = { x: centerCm.x + tx * 100, y: centerCm.y + tz * 100 };
+    const insideAnyRoom = targetRooms.some(
+      (r) => r.polygon.length >= 3 && pointInPolygon(targetCm, r.polygon),
+    );
+    if (!insideAnyRoom) {
+      const smart = computeSmartSpawn3D({ rooms: targetRooms }, centerCm, targetSegments);
+      tx = smart.x;
+      tz = smart.z;
+    }
+  }
+
+  if (targetSegments.length > 0) {
+    return resolveCircleWallCollision(tx, tz, PLAYER_RADIUS_M, targetSegments);
+  }
+  return { x: tx, z: tz };
 }
 
 /** Passo de física independente de FPS para o modo Passear */

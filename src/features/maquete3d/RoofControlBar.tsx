@@ -64,7 +64,7 @@ export function RoofControlBar({ roof, onChangeRoof }: RoofControlBarProps) {
               style={{
                 backgroundColor: active ? 'var(--primaria)' : 'var(--bg-app)',
                 borderColor: active ? 'var(--primaria)' : 'var(--borda)',
-                color: active ? '#FFFFFF' : 'var(--texto)',
+                color: active ? 'var(--primaria-texto)' : 'var(--texto)',
               }}
             >
               {st.label}

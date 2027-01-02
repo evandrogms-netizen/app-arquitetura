@@ -489,7 +489,7 @@ export function WalkHud({
                   className="numero-medida inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl px-1.5 text-[11px] font-bold transition active:scale-95"
                   style={{
                     backgroundColor: selected ? 'var(--primaria)' : 'transparent',
-                    color: selected ? '#FFFFFF' : 'var(--texto-suave)',
+                    color: selected ? 'var(--primaria-texto)' : 'var(--texto-suave)',
                   }}
                 >
                   {f.level}º
@@ -521,7 +521,7 @@ export function WalkHud({
                       className="numero-medida inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl px-1.5 text-[11px] font-bold transition active:scale-95"
                       style={{
                         backgroundColor: selected ? 'var(--primaria)' : 'var(--bg-app)',
-                        color: selected ? '#FFFFFF' : 'var(--texto-suave)',
+                        color: selected ? 'var(--primaria-texto)' : 'var(--texto-suave)',
                       }}
                     >
                       {f.level}º

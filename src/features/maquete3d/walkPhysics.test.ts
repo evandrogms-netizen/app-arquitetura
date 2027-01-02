@@ -2,9 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSolidWallSegments3D,
   computeSmartSpawn3D,
+  computeSpringArmDistForFloor,
+  evaluateStairTransitionY,
+  findMatchingStairZone,
+  isVerticalConnector,
   raycastSpringArm,
   resolveCircleWallCollision,
+  resolveSafeFloorPosition,
+  shouldOpenInteractiveDoor,
+  shouldUnlockStairZone,
   stepWalkPhysics,
+  type StairZone3D,
   type WalkState,
 } from './walkPhysics';
 import { buildRectangularWalls, detectRooms, pointInPolygon } from '../canvas/geometry';
@@ -140,5 +148,135 @@ describe('walkPhysics — Modo Passear estilo Roblox/Fortnite', () => {
     );
     const spawnCm = { x: spawn.x * 100, y: spawn.z * 100 };
     expect(pointInPolygon(spawnCm, concavePoly)).toBe(true);
+  });
+});
+
+describe('walkPhysics — Multi-andar (v1.4.1)', () => {
+  it('só abre portas do andar atual', () => {
+    expect(shouldOpenInteractiveDoor(1, 1, 0, 0, 0.5, 0.5, 1.7)).toBe(true);
+    expect(shouldOpenInteractiveDoor(1, 2, 0, 0, 0.5, 0.5, 1.7)).toBe(false);
+    expect(shouldOpenInteractiveDoor(2, 2, 0, 0, 0.2, 0.1, 1.7)).toBe(true);
+    expect(shouldOpenInteractiveDoor(2, 2, 0, 0, 3.0, 0, 1.7)).toBe(false);
+  });
+
+  it('usa segmentos do 2º andar no Spring-Arm e só desabilita acima de groundYM + floorHeightM', () => {
+    const secondFloorWalls = [{ ax: -3, az: 1.5, bx: 3, bz: 1.5, halfThickM: 0.08 }];
+    const groundY = 2.8;
+    const floorH = 2.8;
+
+    // No 2º andar (y = 2.8 < 5.6), a câmera deve respeitar a parede do 2º andar
+    const clipped = computeSpringArmDistForFloor(
+      0,
+      groundY,
+      0,
+      0,
+      1,
+      3.0,
+      groundY,
+      floorH,
+      secondFloorWalls,
+    );
+    expect(clipped).toBeCloseTo(1.5 - 0.08 - 0.28, 2);
+
+    // Voando acima do 2º andar (y = 5.6 >= 5.6), o raycast é desativado
+    const flyingFree = computeSpringArmDistForFloor(
+      0,
+      groundY + floorH,
+      0,
+      0,
+      1,
+      3.0,
+      groundY,
+      floorH,
+      secondFloorWalls,
+    );
+    expect(flyingFree).toBe(3.0);
+  });
+
+  it('reconhece escada e elevador residencial como conectores verticais', () => {
+    expect(isVerticalConnector('escada-reta', 'Escada')).toBe(true);
+    expect(isVerticalConnector('wooden-stair', 'Staircase')).toBe(true);
+    expect(isVerticalConnector('elevador-residencial', 'Elevador')).toBe(true);
+    expect(isVerticalConnector('home-elevator', 'Lift')).toBe(true);
+    expect(isVerticalConnector('sofa-3-lugares', 'Sofá')).toBe(false);
+  });
+
+  it('interpola altura suavemente na escada/elevador e evita ping-pong até sair do raio', () => {
+    const zones: StairZone3D[] = [
+      { floorFrom: 1, floorTo: 2, x: 1, z: 1, radiusM: 1.0, baseY: 0, topY: 2.8 },
+    ];
+
+    const matchUp = findMatchingStairZone(1.2, 1.0, 1, zones);
+    expect(matchUp?.toFloor).toBe(2);
+    expect(matchUp?.targetY).toBe(2.8);
+
+    const matchDown = findMatchingStairZone(1.0, 1.2, 2, zones);
+    expect(matchDown?.toFloor).toBe(1);
+    expect(matchDown?.targetY).toBe(0);
+
+    // Interpolação smoothstep: início = 0, meio = 1.4, fim = 2.8
+    expect(
+      evaluateStairTransitionY({
+        fromFloor: 1,
+        toFloor: 2,
+        startY: 0,
+        targetY: 2.8,
+        elapsed: 0,
+        duration: 0.5,
+        zoneX: 1,
+        zoneZ: 1,
+        exitRadiusM: 1.35,
+      }),
+    ).toEqual({ y: 0, done: false });
+
+    const mid = evaluateStairTransitionY({
+      fromFloor: 1,
+      toFloor: 2,
+      startY: 0,
+      targetY: 2.8,
+      elapsed: 0.25,
+      duration: 0.5,
+      zoneX: 1,
+      zoneZ: 1,
+      exitRadiusM: 1.35,
+    });
+    expect(mid.y).toBeCloseTo(1.4, 3);
+    expect(mid.done).toBe(false);
+
+    const end = evaluateStairTransitionY({
+      fromFloor: 1,
+      toFloor: 2,
+      startY: 0,
+      targetY: 2.8,
+      elapsed: 0.5,
+      duration: 0.5,
+      zoneX: 1,
+      zoneZ: 1,
+      exitRadiusM: 1.35,
+    });
+    expect(end.y).toBeCloseTo(2.8, 3);
+    expect(end.done).toBe(true);
+
+    // Bloqueio só libera após sair do raio de saída
+    const lock = { x: 1, z: 1, exitRadiusM: 1.35 };
+    expect(shouldUnlockStairZone(1.2, 1.0, lock)).toBe(false);
+    expect(shouldUnlockStairZone(2.3, 1.0, lock)).toBe(false);
+    expect(shouldUnlockStairZone(2.5, 1.0, lock)).toBe(true);
+  });
+
+  it('ao trocar de andar empurra para fora de parede ou spawna no maior cômodo se fora dele', () => {
+    const walls = buildRectangularWalls(400, 400, 0, 0);
+    const rooms = detectRooms(walls);
+    const centerCm = { x: 200, y: 200 };
+    const segs = buildSolidWallSegments3D(walls, [], centerCm);
+
+    // Ponto fora da casa no 2º andar => spawna no centro do maior cômodo (0, 0)
+    const outside = resolveSafeFloorPosition({ x: 8, z: 8 }, rooms, centerCm, segs);
+    expect(outside.x).toBeCloseTo(0, 2);
+    expect(outside.z).toBeCloseTo(0, 2);
+
+    // Ponto em cima da parede direita (x = 2.0m) => empurrado para dentro com folga
+    const onWall = resolveSafeFloorPosition({ x: 1.98, z: 0 }, rooms, centerCm, segs);
+    expect(Math.abs(onWall.x)).toBeLessThan(1.7);
   });
 });
