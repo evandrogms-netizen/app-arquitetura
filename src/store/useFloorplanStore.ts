@@ -194,6 +194,9 @@ interface FloorplanState {
 
   past: HistorySnapshot[];
   future: HistorySnapshot[];
+  historyByFloor: Partial<
+    Record<FloorLevelNumber, { past: HistorySnapshot[]; future: HistorySnapshot[] }>
+  >;
   hydrated: boolean;
   saveStatus: 'salvo' | 'salvando' | 'pronto';
   lastSavedAt: string | null;
@@ -292,6 +295,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
 
     past: [],
     future: [],
+    historyByFloor: {},
     hydrated: false,
     saveStatus: 'pronto',
     lastSavedAt: null,
@@ -369,6 +373,12 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       const target = synced.find((f) => f.level === level);
       if (!target) return;
 
+      const nextHistoryByFloor = {
+        ...s.historyByFloor,
+        [s.activeFloor]: { past: s.past, future: s.future },
+      };
+      const targetHistory = nextHistoryByFloor[level] ?? { past: [], future: [] };
+
       set({
         floors: synced,
         activeFloor: level,
@@ -381,8 +391,9 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedOpeningId: null,
         selectedRoomId: null,
         selectedFurnitureId: null,
-        past: [],
-        future: [],
+        historyByFloor: nextHistoryByFloor,
+        past: targetHistory.past,
+        future: targetHistory.future,
       });
     },
 
@@ -404,6 +415,12 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         : makeEmptyFloor(nextNum, topFloor.heightCm || DEFAULT_WALL_HEIGHT_CM);
 
       const nextFloors = [...synced, newFloor].sort((a, b) => a.level - b.level);
+      const nextHistoryByFloor = {
+        ...s.historyByFloor,
+        [s.activeFloor]: { past: s.past, future: s.future },
+        [nextNum]: { past: [], future: [] },
+      };
+
       set({
         floors: nextFloors,
         activeFloor: nextNum,
@@ -416,6 +433,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedOpeningId: null,
         selectedRoomId: null,
         selectedFurnitureId: null,
+        historyByFloor: nextHistoryByFloor,
         past: [],
         future: [],
       });
@@ -434,12 +452,20 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       });
       if (synced.length <= 1) return;
 
+      const removedLevel = synced[synced.length - 1].level;
       const remaining = synced.slice(0, -1);
       const nextActive = Math.min(
         s.activeFloor,
         remaining[remaining.length - 1].level,
       ) as FloorLevelNumber;
       const target = remaining.find((f) => f.level === nextActive) ?? remaining[0];
+
+      const nextHistoryByFloor = {
+        ...s.historyByFloor,
+        [s.activeFloor]: { past: s.past, future: s.future },
+      };
+      delete nextHistoryByFloor[removedLevel];
+      const targetHistory = nextHistoryByFloor[target.level] ?? { past: [], future: [] };
 
       set({
         floors: remaining,
@@ -453,8 +479,9 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedOpeningId: null,
         selectedRoomId: null,
         selectedFurnitureId: null,
-        past: [],
-        future: [],
+        historyByFloor: nextHistoryByFloor,
+        past: targetHistory.past,
+        future: targetHistory.future,
       });
       scheduleAutosave(get);
     },
@@ -983,6 +1010,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         floors: [makeEmptyFloor(1, DEFAULT_WALL_HEIGHT_CM)],
         past: [],
         future: [],
+        historyByFloor: {},
         selectedWallId: null,
         selectedOpeningId: null,
         selectedRoomId: null,
@@ -1016,6 +1044,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         floors: loadedFloors,
         past: [],
         future: [],
+        historyByFloor: {},
         selectedWallId: null,
         selectedOpeningId: null,
         selectedRoomId: null,
@@ -1067,6 +1096,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         floors: [floor1],
         past: [],
         future: [],
+        historyByFloor: {},
         selectedWallId: null,
         selectedOpeningId: null,
         selectedRoomId: null,
@@ -1111,6 +1141,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
           floors: loadedFloors,
           past: [],
           future: [],
+          historyByFloor: {},
           selectedWallId: null,
           selectedOpeningId: null,
           selectedRoomId: null,

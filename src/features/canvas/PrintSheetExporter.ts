@@ -1,6 +1,9 @@
 import {
   getFloorMaterialInfo,
+  getProjectFloors,
   isWindowOpening,
+  type FloorLevel,
+  type FloorLevelNumber,
   type FloorplanProject,
   type FurnitureItem,
   type Opening,
@@ -18,6 +21,7 @@ import {
   wallLength,
 } from './geometry';
 import { slugifyFileName } from '../../utils/text';
+import { buildSimplePdfBlob, dataUrlToBytes, type PdfJpegPage } from '../../utils/simplePdf';
 import {
   saveBlobToDeviceFolder,
   saveOrShareBlob,
@@ -25,6 +29,7 @@ import {
 } from '../../utils/shareFile';
 
 export type SheetStyle = 'papel' | 'blueprint';
+export type PrintFloorSelection = FloorLevelNumber | 'all';
 
 const SHEET_W = 2400;
 const SHEET_H = 1600;
@@ -284,10 +289,25 @@ export function drawOpeningOnCtx(
   ctx.restore();
 }
 
+export function buildFloorSheetProject(
+  project: FloorplanProject,
+  floor: FloorLevel,
+): FloorplanProject {
+  return {
+    ...project,
+    heightCm: floor.heightCm,
+    walls: floor.walls,
+    openings: floor.openings,
+    rooms: floor.rooms,
+    furniture: floor.furniture,
+  };
+}
+
 export function renderPrintSheetCanvas(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorLabel?: string,
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = SHEET_W;
@@ -444,7 +464,11 @@ export function renderPrintSheetCanvas(
   ctx.fillStyle = terracotta;
   ctx.font = 'bold 24px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('TRAÇOLAB · PLANTA BAIXA', 110, 122);
+  ctx.fillText(
+    floorLabel ? `TRAÇOLAB · PLANTA BAIXA · ${floorLabel.toUpperCase()}` : 'TRAÇOLAB · PLANTA BAIXA',
+    110,
+    122,
+  );
 
   // Barra de escala gráfica no canto inferior esquerdo
   const barY = SHEET_H - 135;
@@ -533,17 +557,36 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+function resolveSelectedFloors(
+  project: FloorplanProject,
+  selection: PrintFloorSelection = 'all',
+): FloorLevel[] {
+  const all = getProjectFloors(project);
+  if (selection === 'all') return all;
+  return [all.find((f) => f.level === selection) ?? all[0]];
+}
+
 export async function downloadPrintSheetPng(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: FloorLevelNumber = 1,
 ): Promise<NativeSaveOutcome> {
-  const canvas = renderPrintSheetCanvas(project, authorName, style);
+  const floors = getProjectFloors(project);
+  const targetFloor = floors.find((f) => f.level === floorSelection) ?? floors[0];
+  const floorLabel = floors.length > 1 ? `${targetFloor.level}º andar` : undefined;
+  const canvas = renderPrintSheetCanvas(
+    buildFloorSheetProject(project, targetFloor),
+    authorName,
+    style,
+    floorLabel,
+  );
   try {
     const blob = await canvasToPngBlob(canvas);
-    const fileName = `tracolab-${slugifyFileName(project.nome)}.png`;
+    const suffix = floors.length > 1 ? `-${targetFloor.level}andar` : '';
+    const fileName = `tracolab-${slugifyFileName(project.nome)}${suffix}.png`;
     return await saveBlobToDeviceFolder(blob, fileName, 'gallery', {
-      title: `TraçoLab — ${project.nome}`,
+      title: `TraçoLab — ${project.nome}${floorLabel ? ` (${floorLabel})` : ''}`,
       text: `Planta criada por ${authorName || 'Autor livre'} no TraçoLab`,
       dialogTitle: 'Salvar ou compartilhar imagem',
     });
@@ -557,27 +600,43 @@ export async function buildPrintSheetPdfBlob(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: PrintFloorSelection = 'all',
 ): Promise<{ blob: Blob; fileName: string; mimeType: 'application/pdf' }> {
-  const { jsPDF } = await import('jspdf');
-  const canvas = renderPrintSheetCanvas(project, authorName, style);
-  let imgData: string;
-  try {
-    imgData = canvas.toDataURL('image/png');
-  } finally {
-    canvas.width = 0;
-    canvas.height = 0;
+  const allFloors = getProjectFloors(project);
+  const selectedFloors = resolveSelectedFloors(project, floorSelection);
+  const pages: PdfJpegPage[] = [];
+
+  for (const floor of selectedFloors) {
+    const floorLabel = allFloors.length > 1 ? `${floor.level}º andar` : undefined;
+    const canvas = renderPrintSheetCanvas(
+      buildFloorSheetProject(project, floor),
+      authorName,
+      style,
+      floorLabel,
+    );
+    try {
+      const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      pages.push({
+        jpegBytes: dataUrlToBytes(jpegDataUrl),
+        widthPx: canvas.width,
+        heightPx: canvas.height,
+      });
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 
-  const pdf = new jsPDF({
-    orientation: 'landscape',
-    unit: 'mm',
-    format: 'a4',
-  });
-  // A4 paisagem: 297 × 210 mm
-  pdf.addImage(imgData, 'PNG', 8, 8, 281, 187);
+  const blob = buildSimplePdfBlob(pages, { orientation: 'landscape', marginPt: 18 });
+  const floorSuffix =
+    allFloors.length > 1
+      ? floorSelection === 'all'
+        ? '-todos-andares'
+        : `-${selectedFloors[0].level}andar`
+      : '';
   return {
-    blob: pdf.output('blob'),
-    fileName: `tracolab-${slugifyFileName(project.nome)}-${style}.pdf`,
+    blob,
+    fileName: `tracolab-${slugifyFileName(project.nome)}-${style}${floorSuffix}.pdf`,
     mimeType: 'application/pdf',
   };
 }
@@ -586,8 +645,14 @@ export async function downloadPrintSheetPdf(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: PrintFloorSelection = 'all',
 ): Promise<NativeSaveOutcome> {
-  const { blob, fileName } = await buildPrintSheetPdfBlob(project, authorName, style);
+  const { blob, fileName } = await buildPrintSheetPdfBlob(
+    project,
+    authorName,
+    style,
+    floorSelection,
+  );
   return await saveBlobToDeviceFolder(blob, fileName, 'documents', {
     title: `TraçoLab — ${project.nome} (A4)`,
     text: `Folha A4 pronta para imprimir de ${project.nome}`,
@@ -599,11 +664,21 @@ export async function sharePrintSheet(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: FloorLevelNumber = 1,
 ): Promise<'shared' | 'downloaded'> {
-  const canvas = renderPrintSheetCanvas(project, authorName, style);
+  const floors = getProjectFloors(project);
+  const targetFloor = floors.find((f) => f.level === floorSelection) ?? floors[0];
+  const floorLabel = floors.length > 1 ? `${targetFloor.level}º andar` : undefined;
+  const canvas = renderPrintSheetCanvas(
+    buildFloorSheetProject(project, targetFloor),
+    authorName,
+    style,
+    floorLabel,
+  );
   try {
     const blob = await canvasToPngBlob(canvas);
-    const fileName = `tracolab-${slugifyFileName(project.nome)}.png`;
+    const suffix = floors.length > 1 ? `-${targetFloor.level}andar` : '';
+    const fileName = `tracolab-${slugifyFileName(project.nome)}${suffix}.png`;
     return await saveOrShareBlob(
       blob,
       fileName,
@@ -624,13 +699,23 @@ export async function buildPrintSheetBlob(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: FloorLevelNumber = 1,
 ): Promise<{ blob: Blob; fileName: string; mimeType: 'image/png' }> {
-  const canvas = renderPrintSheetCanvas(project, authorName, style);
+  const floors = getProjectFloors(project);
+  const targetFloor = floors.find((f) => f.level === floorSelection) ?? floors[0];
+  const floorLabel = floors.length > 1 ? `${targetFloor.level}º andar` : undefined;
+  const canvas = renderPrintSheetCanvas(
+    buildFloorSheetProject(project, targetFloor),
+    authorName,
+    style,
+    floorLabel,
+  );
   try {
     const blob = await canvasToPngBlob(canvas);
+    const suffix = floors.length > 1 ? `-${targetFloor.level}andar` : '';
     return {
       blob,
-      fileName: `tracolab-${slugifyFileName(project.nome)}-${style}.png`,
+      fileName: `tracolab-${slugifyFileName(project.nome)}-${style}${suffix}.png`,
       mimeType: 'image/png',
     };
   } finally {

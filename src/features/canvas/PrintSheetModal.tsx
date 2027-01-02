@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CloudUpload, Download, FileText, Film, Share2, X } from 'lucide-react';
-import type { FloorplanProject } from '../../types/floorplan';
+import {
+  getProjectFloors,
+  type FloorplanProject,
+} from '../../types/floorplan';
 import { useDriveSyncStore } from '../../store/useDriveSyncStore';
 import {
+  buildFloorSheetProject,
   buildPrintSheetBlob,
   buildPrintSheetPdfBlob,
   downloadPrintSheetPdf,
   downloadPrintSheetPng,
   renderPrintSheetCanvas,
   sharePrintSheet,
+  type PrintFloorSelection,
   type SheetStyle,
 } from './PrintSheetExporter';
 import {
@@ -32,7 +37,11 @@ export function PrintSheetModal({
   authorName,
 }: PrintSheetModalProps) {
   const uploadSheet = useDriveSyncStore((s) => s.uploadSheet);
+  const allFloors = useMemo(() => getProjectFloors(project), [project]);
   const [style, setStyle] = useState<SheetStyle>('papel');
+  const [floorSelection, setFloorSelection] = useState<PrintFloorSelection>(() =>
+    allFloors.length > 1 ? 'all' : 1,
+  );
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
@@ -44,16 +53,27 @@ export function PrintSheetModal({
     objectUrl: string;
   } | null>(null);
 
+  const previewFloor = useMemo(() => {
+    if (floorSelection === 'all') return allFloors[0];
+    return allFloors.find((f) => f.level === floorSelection) ?? allFloors[0];
+  }, [allFloors, floorSelection]);
+
+  const previewProject = useMemo(
+    () => buildFloorSheetProject(project, previewFloor),
+    [project, previewFloor],
+  );
+
   const previewUrl = useMemo(() => {
     if (!open) return '';
-    const canvas = renderPrintSheetCanvas(project, authorName, style);
+    const floorLabel = allFloors.length > 1 ? `${previewFloor.level}º andar` : undefined;
+    const canvas = renderPrintSheetCanvas(previewProject, authorName, style, floorLabel);
     try {
       return canvas.toDataURL('image/png');
     } finally {
       canvas.width = 0;
       canvas.height = 0;
     }
-  }, [open, project, authorName, style]);
+  }, [open, allFloors.length, previewFloor.level, previewProject, authorName, style]);
 
   useEffect(() => {
     return () => {
@@ -87,17 +107,31 @@ export function PrintSheetModal({
     setStatusMsg('');
   };
 
+  const handleFloorChange = (nextFloor: PrintFloorSelection) => {
+    if (nextFloor === floorSelection) return;
+    setFloorSelection(nextFloor);
+    setGifResult(null);
+    setStatusMsg('');
+  };
+
   const handlePng = async () => {
     setBusy(true);
     setStatusMsg('');
     try {
-      const outcome = await downloadPrintSheetPng(project, authorName, style);
+      const outcome = await downloadPrintSheetPng(
+        project,
+        authorName,
+        style,
+        previewFloor.level,
+      );
       setStatusMsg(
         outcome === 'saved-gallery'
           ? 'Foto salva na galeria!'
-          : outcome === 'shared'
-            ? 'Imagem pronta para salvar ou enviar.'
-            : 'Imagem baixada com sucesso.',
+          : outcome === 'saved-documents'
+            ? 'Salvo em Documentos!'
+            : outcome === 'shared'
+              ? 'Imagem pronta para salvar ou enviar.'
+              : 'Imagem baixada com sucesso.',
       );
     } catch {
       setStatusMsg('Não foi possível baixar a imagem agora.');
@@ -110,7 +144,12 @@ export function PrintSheetModal({
     setBusy(true);
     setStatusMsg('');
     try {
-      const outcome = await downloadPrintSheetPdf(project, authorName, style);
+      const outcome = await downloadPrintSheetPdf(
+        project,
+        authorName,
+        style,
+        floorSelection,
+      );
       setStatusMsg(
         outcome === 'saved-documents'
           ? 'PDF salvo em Documentos!'
@@ -129,7 +168,12 @@ export function PrintSheetModal({
     setBusy(true);
     setStatusMsg('');
     try {
-      const outcome = await sharePrintSheet(project, authorName, style);
+      const outcome = await sharePrintSheet(
+        project,
+        authorName,
+        style,
+        previewFloor.level,
+      );
       setStatusMsg(
         outcome === 'shared'
           ? 'Prancha enviada para compartilhar.'
@@ -150,6 +194,7 @@ export function PrintSheetModal({
         project,
         authorName,
         style,
+        previewFloor.level,
       );
       const res = await uploadSheet(blob, fileName, mimeType);
       setStatusMsg(res.message);
@@ -168,6 +213,7 @@ export function PrintSheetModal({
         project,
         authorName,
         style,
+        floorSelection,
       );
       const res = await uploadSheet(blob, fileName, mimeType);
       setStatusMsg(res.message);
@@ -184,7 +230,7 @@ export function PrintSheetModal({
     setStatusMsg('');
     try {
       const result = await generateConstructionTimelapseGif(
-        project,
+        previewProject,
         authorName,
         style,
         (pct) => setGifProgress(pct),
@@ -320,6 +366,48 @@ export function PrintSheetModal({
                 Planta Azul
               </button>
             </div>
+
+            {allFloors.length > 1 && (
+              <div
+                className="mb-3 flex flex-wrap items-center gap-1.5 rounded-2xl border p-1"
+                style={{ backgroundColor: 'var(--bg-app)', borderColor: 'var(--borda)' }}
+                role="group"
+                aria-label="Escolher andares para imprimir"
+              >
+                <button
+                  type="button"
+                  id="prancha-todos-andares"
+                  onClick={() => handleFloorChange('all')}
+                  aria-pressed={floorSelection === 'all'}
+                  className="min-h-[44px] flex-1 rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap transition active:scale-95"
+                  style={{
+                    backgroundColor: floorSelection === 'all' ? 'var(--primaria)' : 'transparent',
+                    color: floorSelection === 'all' ? 'var(--primaria-texto)' : 'var(--texto-suave)',
+                  }}
+                >
+                  Todos os andares
+                </button>
+                {allFloors.map((f) => {
+                  const selected = floorSelection === f.level;
+                  return (
+                    <button
+                      key={`sheet-floor-${f.level}`}
+                      type="button"
+                      id={`prancha-andar-${f.level}`}
+                      onClick={() => handleFloorChange(f.level)}
+                      aria-pressed={selected}
+                      className="numero-medida inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl px-2 text-xs font-bold transition active:scale-95"
+                      style={{
+                        backgroundColor: selected ? 'var(--primaria)' : 'transparent',
+                        color: selected ? 'var(--primaria-texto)' : 'var(--texto-suave)',
+                      }}
+                    >
+                      {f.level}º
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Prévia da prancha ou da animação pronta */}
             <div

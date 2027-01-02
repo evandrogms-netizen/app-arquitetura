@@ -32,6 +32,7 @@ describe('múltiplos pavimentos (1º ao 4º andar)', () => {
       ],
       past: [],
       future: [],
+      historyByFloor: {},
     });
   });
 
@@ -160,5 +161,27 @@ describe('múltiplos pavimentos (1º ao 4º andar)', () => {
     expect(useFloorplanStore.getState().walls).toHaveLength(1);
     expect(useFloorplanStore.getState().floors[1].walls).toHaveLength(1);
     expect(useFloorplanStore.getState().floors[0].walls).toHaveLength(1);
+  });
+
+  it('preserva histórico undo/redo separado por andar ao alternar entre pavimentos', () => {
+    useFloorplanStore.getState().addWall({ x: 0, y: 0 }, { x: 400, y: 0 });
+    useFloorplanStore.getState().addFloor(false);
+    useFloorplanStore.getState().addWall({ x: 0, y: 0 }, { x: 250, y: 0 });
+
+    // Troca para o 1º andar: histórico do 1º continua intacto
+    useFloorplanStore.getState().setActiveFloor(1);
+    expect(useFloorplanStore.getState().past).toHaveLength(1);
+    expect(useFloorplanStore.getState().walls).toHaveLength(1);
+
+    // Troca de volta para o 2º andar: histórico do 2º também continua intacto
+    useFloorplanStore.getState().setActiveFloor(2);
+    expect(useFloorplanStore.getState().past).toHaveLength(1);
+    expect(useFloorplanStore.getState().walls).toHaveLength(1);
+
+    // Desfaz apenas no 2º andar
+    useFloorplanStore.getState().undo();
+    expect(useFloorplanStore.getState().walls).toHaveLength(0);
+    useFloorplanStore.getState().setActiveFloor(1);
+    expect(useFloorplanStore.getState().walls).toHaveLength(1);
   });
 });

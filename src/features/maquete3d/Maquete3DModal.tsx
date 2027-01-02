@@ -5,6 +5,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   Box,
   Camera,
+  CloudUpload,
   Eye,
   EyeOff,
   Footprints,
@@ -24,8 +25,9 @@ import {
 } from '../../types/floorplan';
 import { computeBrazilSunState } from '../sun/sunMath';
 import { SunControlBar } from '../sun/SunControlBar';
+import { useDriveSyncStore } from '../../store/useDriveSyncStore';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
-import { downloadDataUrl, shareNativeBase64File } from '../../utils/shareFile';
+import { saveBlobToDeviceFolder } from '../../utils/shareFile';
 import {
   lockScreenOrientation,
   unlockScreenOrientation,
@@ -169,6 +171,10 @@ export default function Maquete3DModal({
   const [mode, setMode] = useState<ViewMode3D>('maquete');
   const [webglError, setWebglError] = useState(false);
   const [photoMsg, setPhotoMsg] = useState('');
+  const [photoCanSendDrive, setPhotoCanSendDrive] = useState(false);
+  const [photoDriveBusy, setPhotoDriveBusy] = useState(false);
+  const lastPhotoRef = useRef<{ blob: Blob; fileName: string } | null>(null);
+  const photoTimerRef = useRef<number | null>(null);
   const [sunOpen, setSunOpen] = useState(false);
   const [roofOpen, setRoofOpen] = useState(false);
   const [sunHour, setSunHour] = useState(10);
@@ -863,6 +869,25 @@ export default function Maquete3DModal({
     }
   };
 
+  const scheduleClearPhotoToast = useCallback((delayMs = 5000) => {
+    if (photoTimerRef.current !== null) {
+      window.clearTimeout(photoTimerRef.current);
+    }
+    photoTimerRef.current = window.setTimeout(() => {
+      setPhotoMsg('');
+      setPhotoCanSendDrive(false);
+      photoTimerRef.current = null;
+    }, delayMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (photoTimerRef.current !== null) {
+        window.clearTimeout(photoTimerRef.current);
+      }
+    };
+  }, []);
+
   const handlePhoto3D = async () => {
     const canvas = canvasRef.current;
     const renderer = rendererRef.current;
@@ -870,31 +895,63 @@ export default function Maquete3DModal({
     const camera = cameraRef.current;
     if (!canvas || !renderer || !scene || !camera) return;
     setPhotoMsg('');
+    setPhotoCanSendDrive(false);
 
     try {
       renderer.render(scene, camera);
-      const dataUrl = canvas.toDataURL('image/png');
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((res) => {
+          if (res) resolve(res);
+          else reject(new Error('blob_failed'));
+        }, 'image/png');
+      });
       const fileName = `${slugifyFileName(project.nome, 'maquete')}-3d.png`;
-      const base64Data = dataUrl.split(',')[1] ?? '';
+      lastPhotoRef.current = { blob, fileName };
 
-      const shared = await shareNativeBase64File({
-        base64Data,
-        fileName,
+      const outcome = await saveBlobToDeviceFolder(blob, fileName, 'gallery', {
         title: `TraçoLab 3D — ${project.nome}`,
         text: 'Olha a maquete 3D que eu fiz no TraçoLab!',
         dialogTitle: 'Compartilhar foto 3D',
       });
-      if (shared) {
-        setPhotoMsg('Foto 3D compartilhada!');
-        window.setTimeout(() => setPhotoMsg(''), 2500);
-        return;
-      }
-
-      downloadDataUrl(dataUrl, fileName);
-      setPhotoMsg('Foto 3D salva no aparelho!');
-      window.setTimeout(() => setPhotoMsg(''), 2500);
+      setPhotoMsg(
+        outcome === 'saved-gallery'
+          ? 'Foto salva na galeria!'
+          : outcome === 'saved-documents'
+            ? 'Foto salva em Documentos!'
+            : outcome === 'shared'
+              ? 'Foto pronta para compartilhar.'
+              : 'Foto 3D salva no aparelho!',
+      );
+      setPhotoCanSendDrive(true);
+      scheduleClearPhotoToast(5500);
     } catch {
       setPhotoMsg('Não foi possível salvar a foto agora.');
+      setPhotoCanSendDrive(false);
+      scheduleClearPhotoToast(3000);
+    }
+  };
+
+  const handleSendPhotoToDrive = async () => {
+    const last = lastPhotoRef.current;
+    if (!last || photoDriveBusy) return;
+    if (photoTimerRef.current !== null) {
+      window.clearTimeout(photoTimerRef.current);
+      photoTimerRef.current = null;
+    }
+    setPhotoDriveBusy(true);
+    setPhotoMsg('Enviando foto pro Drive...');
+    try {
+      const res = await useDriveSyncStore
+        .getState()
+        .uploadSheet(last.blob, last.fileName, 'image/png');
+      setPhotoMsg(res.message);
+      setPhotoCanSendDrive(false);
+    } catch {
+      setPhotoMsg('Não foi possível enviar a foto pro Drive.');
+      setPhotoCanSendDrive(false);
+    } finally {
+      setPhotoDriveBusy(false);
+      scheduleClearPhotoToast(3500);
     }
   };
 
@@ -1212,10 +1269,24 @@ export default function Maquete3DModal({
 
         {photoMsg && (
           <div
-            className="pointer-events-none absolute top-16 left-1/2 z-30 -translate-x-1/2 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-md"
+            role="status"
+            className="pointer-events-auto absolute top-16 left-1/2 z-30 flex max-w-[92vw] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-bold shadow-lg"
             style={{ backgroundColor: 'var(--musgo)', color: '#FFFFFF' }}
           >
-            {photoMsg}
+            <span>{photoMsg}</span>
+            {photoCanSendDrive && (
+              <button
+                id="botao-enviar-foto-3d-drive"
+                type="button"
+                disabled={photoDriveBusy}
+                onClick={() => void handleSendPhotoToDrive()}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-[11px] font-bold transition active:scale-95 disabled:opacity-70"
+                style={{ backgroundColor: '#FFFFFF', color: '#1D4E6B' }}
+              >
+                <CloudUpload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Enviar foto 3D pro Drive</span>
+              </button>
+            )}
           </div>
         )}
       </div>

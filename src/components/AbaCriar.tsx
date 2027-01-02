@@ -942,7 +942,9 @@ export function AbaCriar() {
         onEditStamp={abrirEdicaoApelido}
         onRename={handleOpenRename}
         onNewSheet={() => {
-          if (walls.length === 0) {
+          const hasAnyWalls =
+            walls.length > 0 || floors.some((f) => f.walls.length > 0);
+          if (!hasAnyWalls) {
             handleConfirmNewSheet();
           } else {
             setNewSheetModalOpen(true);

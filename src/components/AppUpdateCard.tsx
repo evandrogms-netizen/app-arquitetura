@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { CheckCircle2, Download, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import {
   APK_DOWNLOAD_URL,
@@ -21,11 +22,17 @@ type CardState =
 
 export function AppUpdateCard() {
   const currentVersion = getCurrentAppVersion();
+  const isNative = Capacitor.isNativePlatform();
   const [state, setState] = useState<CardState>('idle');
   const [feedback, setFeedback] = useState('');
   const [readyUpdate, setReadyUpdate] = useState<ReadyAppUpdate | null>(null);
 
   const handleCheckOrApply = async () => {
+    if (state === 'new-apk' && !isNative) {
+      window.location.reload();
+      return;
+    }
+
     if (state === 'ready' && readyUpdate) {
       setState('applying');
       setFeedback('Aplicando novidades...');
@@ -68,7 +75,9 @@ export function AppUpdateCard() {
     if (result.status === 'new-apk-available') {
       setState('new-apk');
       setFeedback(
-        `Nova versão ${result.version} disponível! Toque em "Baixar instalador" abaixo.`,
+        isNative
+          ? `Nova versão ${result.version} disponível! Toque em "Baixar instalador" abaixo.`
+          : `Nova versão ${result.version} disponível! Toque em "Recarregar página" para atualizar.`,
       );
       return;
     }
@@ -88,7 +97,9 @@ export function AppUpdateCard() {
           ? 'Reiniciando...'
           : state === 'ready'
             ? 'Atualização pronta — tocar para reiniciar'
-            : 'Procurar atualização';
+            : state === 'new-apk' && !isNative
+              ? 'Recarregar página'
+              : 'Procurar atualização';
 
   return (
     <section
@@ -167,7 +178,7 @@ export function AppUpdateCard() {
           className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition active:scale-[0.98] disabled:opacity-70"
           style={{
             backgroundColor: state === 'ready' ? 'var(--musgo)' : 'var(--primaria)',
-            color: '#FFFFFF',
+            color: state === 'ready' ? '#FFFFFF' : 'var(--primaria-texto)',
           }}
         >
           {isBusy ? (
@@ -180,21 +191,23 @@ export function AppUpdateCard() {
           <span>{buttonLabel}</span>
         </button>
 
-        <a
-          id="link-baixar-apk-atualizacao"
-          href={APK_DOWNLOAD_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition active:scale-[0.98]"
-          style={{
-            backgroundColor: 'var(--bg-app)',
-            borderColor: 'var(--borda)',
-            color: 'var(--primaria)',
-          }}
-        >
-          <Download className="h-4 w-4" aria-hidden="true" />
-          <span>Baixar instalador mais recente</span>
-        </a>
+        {isNative && (
+          <a
+            id="link-baixar-apk-atualizacao"
+            href={APK_DOWNLOAD_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition active:scale-[0.98]"
+            style={{
+              backgroundColor: 'var(--bg-app)',
+              borderColor: 'var(--borda)',
+              color: 'var(--primaria)',
+            }}
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            <span>Baixar instalador mais recente</span>
+          </a>
+        )}
       </div>
     </section>
   );

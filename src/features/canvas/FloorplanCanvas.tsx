@@ -100,6 +100,7 @@ export function FloorplanCanvas({
   const lastPanPosRef = useRef<Point | null>(null);
   const panStartClientRef = useRef<Point | null>(null);
   const didPanDragRef = useRef(false);
+  const labelDownRef = useRef<{ room: Room; clientPt: Point } | null>(null);
 
   const projectId = useFloorplanStore((s) => s.projectId);
   const northAngleDeg = useFloorplanStore((s) => s.northAngleDeg);
@@ -508,9 +509,31 @@ export function FloorplanCanvas({
     lastPanPosRef.current = null;
     panStartClientRef.current = null;
     didPanDragRef.current = false;
+    labelDownRef.current = null;
   };
 
-  const handleStageUp = () => {
+  const handleStageUp = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
+    const labelDown = labelDownRef.current;
+    labelDownRef.current = null;
+
+    if (labelDown) {
+      const upPt =
+        getPointerClient(e) ??
+        (e.evt && 'changedTouches' in e.evt && e.evt.changedTouches.length > 0
+          ? { x: e.evt.changedTouches[0].clientX, y: e.evt.changedTouches[0].clientY }
+          : null);
+      if (upPt && distance(upPt, labelDown.clientPt) <= 10) {
+        setDrawPreview(null);
+        isPanningSingleRef.current = false;
+        lastPanPosRef.current = null;
+        panStartClientRef.current = null;
+        didPanDragRef.current = false;
+        selectRoom(labelDown.room.id);
+        onQuickRenameRoom?.(labelDown.room);
+        return;
+      }
+    }
+
     if (drawPreview && activeTool === 'parede') {
       if (drawPreview.mode === 'comodo') {
         const w = Math.abs(drawPreview.end.x - drawPreview.start.x);
@@ -629,26 +652,21 @@ export function FloorplanCanvas({
     const pillH = nameFontSize + areaFontSize + 18;
     const isSelected = room.id === selectedRoomId;
 
-    const canQuickRename = activeTool !== 'parede';
+    const handlePillDown = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
+      const clientPt = getPointerClient(e);
+      if (clientPt) {
+        labelDownRef.current = { room, clientPt };
+      }
+    };
 
     return (
       <Group
         key={`lbl-${room.id}`}
         x={center.x}
         y={center.y}
-        listening={canQuickRename}
-        onClick={(e) => {
-          if (!canQuickRename) return;
-          e.cancelBubble = true;
-          selectRoom(room.id);
-          onQuickRenameRoom?.(room);
-        }}
-        onTap={(e) => {
-          if (!canQuickRename) return;
-          e.cancelBubble = true;
-          selectRoom(room.id);
-          onQuickRenameRoom?.(room);
-        }}
+        listening
+        onMouseDown={handlePillDown}
+        onTouchStart={handlePillDown}
       >
         <Rect
           x={-pillW / 2}
@@ -1053,9 +1071,6 @@ export function FloorplanCanvas({
             />
           ))}
 
-          {/* Rótulos dos cômodos sempre legíveis ACIMA dos móveis */}
-          {rooms.map(renderRoomLabelPill)}
-
           {/* Cotas automáticas */}
           {showDimensions && walls.map(renderDimensionLabel)}
 
@@ -1135,6 +1150,9 @@ export function FloorplanCanvas({
             </Group>
           )}
         </Layer>
+
+        {/* Camada 4: Rótulos dos cômodos sempre clicáveis e legíveis ACIMA dos móveis e paredes */}
+        <Layer>{rooms.map(renderRoomLabelPill)}</Layer>
       </Stage>
 
       {/* Dica discreta quando a prancheta está vazia */}
