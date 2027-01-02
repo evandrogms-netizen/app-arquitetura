@@ -104,6 +104,26 @@ export interface BuildHouseGroupResult {
   sphere: ReturnType<typeof computeProjectBoundingSphere>;
 }
 
+/** Seleciona o andar mais alto que realmente possui paredes para apoiar o telhado (evita telhado flutuando). */
+export function selectRoofFloor<
+  T extends { level: FloorLevelNumber; heightCm: number; walls: readonly unknown[] },
+>(floors: readonly T[]): { floor: T; baseYM: number } {
+  let cumulativeYM = 0;
+  let chosenFloor = floors[0];
+  let chosenBaseYM = Math.max(1.2, cmToMeters(floors[0]?.heightCm || 280));
+
+  for (const f of floors) {
+    const hM = Math.max(1.2, cmToMeters(f.heightCm || 280));
+    cumulativeYM += hM;
+    if (f.walls.length > 0) {
+      chosenFloor = f;
+      chosenBaseYM = cumulativeYM;
+    }
+  }
+
+  return { floor: chosenFloor, baseYM: chosenBaseYM };
+}
+
 /**
  * Constrói toda a geometria 3D da casa (1º ao 4º andar empilhados em Y real,
  * lajes entre pavimentos, pisos com texturas, paredes recortadas, aberturas
@@ -210,8 +230,6 @@ export function buildHouseGroup({
   const initialOpen = activeMode === 'passear' ? 0 : 0.65;
   let cumulativeYM = 0;
   let totalHeightM = 0;
-  let highestWallFloor: (typeof allFloors)[number] | null = null;
-  let highestWallFloorTopYM = 0;
 
   const isPointInRoomWorld = (wx: number, wz: number, polygonCm: Point[]): boolean =>
     pointInPolygon({ x: centerCm.x + wx * 100, y: centerCm.y + wz * 100 }, polygonCm);
@@ -280,11 +298,6 @@ export function buildHouseGroup({
       continue;
     }
 
-    if (floor.walls.length > 0) {
-      highestWallFloor = floor;
-      highestWallFloorTopYM = baseYM + floorHeightM;
-    }
-
     const isCutFloor =
       activeMode === 'meia-parede' && floor.level === maxVisibleFloorInCut;
     const maxWallH = isCutFloor ? HALF_WALL_HEIGHT_CM : floor.heightCm || 280;
@@ -321,9 +334,12 @@ export function buildHouseGroup({
             }
           }
 
-          const slab = new THREE.Mesh(new THREE.ShapeGeometry(shape), getSlabMat());
+          const slab = new THREE.Mesh(
+            new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false }),
+            getSlabMat(),
+          );
           slab.rotation.x = -Math.PI / 2;
-          slab.position.y = -0.02;
+          slab.position.y = -0.06;
           slab.receiveShadow = true;
           slab.castShadow = true;
           floorGroup.add(slab);
@@ -343,9 +359,12 @@ export function buildHouseGroup({
               shape.lineTo(p.x, -p.z);
             }
             shape.closePath();
-            const overhangSlab = new THREE.Mesh(new THREE.ShapeGeometry(shape), getSlabMat());
+            const overhangSlab = new THREE.Mesh(
+              new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false }),
+              getSlabMat(),
+            );
             overhangSlab.rotation.x = -Math.PI / 2;
-            overhangSlab.position.y = -0.03;
+            overhangSlab.position.y = -0.06;
             overhangSlab.receiveShadow = true;
             overhangSlab.castShadow = true;
             floorGroup.add(overhangSlab);
@@ -368,9 +387,12 @@ export function buildHouseGroup({
           }
         }
 
-        const fallbackSlab = new THREE.Mesh(new THREE.ShapeGeometry(shape), getSlabMat());
+        const fallbackSlab = new THREE.Mesh(
+          new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false }),
+          getSlabMat(),
+        );
         fallbackSlab.rotation.x = -Math.PI / 2;
-        fallbackSlab.position.y = -0.02;
+        fallbackSlab.position.y = -0.06;
         fallbackSlab.receiveShadow = true;
         fallbackSlab.castShadow = true;
         floorGroup.add(fallbackSlab);
@@ -654,10 +676,7 @@ export function buildHouseGroup({
   }
 
   // Telhado posicionado no topo do andar mais alto que realmente tenha paredes (não flutua sobre andar vazio)
-  const effectiveRoofFloor = highestWallFloor ?? allFloors[0];
-  const effectiveRoofBaseYM = highestWallFloor
-    ? highestWallFloorTopYM
-    : (floorHeightsM[allFloors[0].level] ?? totalHeightM);
+  const { floor: effectiveRoofFloor, baseYM: effectiveRoofBaseYM } = selectRoofFloor(allFloors);
   if (activeMode === 'maquete' || activeMode === 'passear') {
     const roofRefWalls =
       effectiveRoofFloor.walls.length > 0 ? effectiveRoofFloor.walls : project.walls;

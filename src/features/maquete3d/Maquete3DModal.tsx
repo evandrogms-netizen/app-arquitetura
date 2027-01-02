@@ -474,6 +474,7 @@ export default function Maquete3DModal({
             if (match) {
               const { zone, toFloor, targetY } = match;
               const duration = reducedMotionRef.current ? 0 : 0.48;
+              const exitRadiusM = Math.max(zone.radiusM * 1.25, zone.radiusM + 0.35);
               if (duration === 0) {
                 const nextFloor = toFloor as FloorLevelNumber;
                 currentWalkFloorRef.current = nextFloor;
@@ -484,7 +485,7 @@ export default function Maquete3DModal({
                 stairLockedRef.current = {
                   x: zone.x,
                   z: zone.z,
-                  exitRadiusM: zone.radiusM + 0.35,
+                  exitRadiusM,
                 };
                 setCurrentWalkFloor(nextFloor);
               } else {
@@ -497,7 +498,7 @@ export default function Maquete3DModal({
                   duration,
                   zoneX: zone.x,
                   zoneZ: zone.z,
-                  exitRadiusM: zone.radiusM + 0.35,
+                  exitRadiusM,
                 };
               }
             }
