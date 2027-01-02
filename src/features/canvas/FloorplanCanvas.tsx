@@ -64,6 +64,7 @@ interface FloorplanCanvasProps {
   sunHour?: number;
   onEmptyOpeningTap?: () => void;
   onQuickRenameRoom?: (room: Room) => void;
+  onEditWallLength?: (wall: Wall) => void;
   onViewportApiReady?: (api: {
     zoomIn: () => void;
     zoomOut: () => void;
@@ -89,6 +90,7 @@ export function FloorplanCanvas({
   sunHour = 10,
   onEmptyOpeningTap,
   onQuickRenameRoom,
+  onEditWallLength,
   onViewportApiReady,
 }: FloorplanCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -101,6 +103,7 @@ export function FloorplanCanvas({
   const panStartClientRef = useRef<Point | null>(null);
   const didPanDragRef = useRef(false);
   const labelDownRef = useRef<{ room: Room; clientPt: Point } | null>(null);
+  const dimDownRef = useRef<{ wall: Wall; clientPt: Point } | null>(null);
 
   const projectId = useFloorplanStore((s) => s.projectId);
   const northAngleDeg = useFloorplanStore((s) => s.northAngleDeg);
@@ -510,11 +513,32 @@ export function FloorplanCanvas({
     panStartClientRef.current = null;
     didPanDragRef.current = false;
     labelDownRef.current = null;
+    dimDownRef.current = null;
   };
 
   const handleStageUp = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
     const labelDown = labelDownRef.current;
     labelDownRef.current = null;
+    const dimDown = dimDownRef.current;
+    dimDownRef.current = null;
+
+    if (dimDown) {
+      const upPt =
+        getPointerClient(e) ??
+        (e.evt && 'changedTouches' in e.evt && e.evt.changedTouches.length > 0
+          ? { x: e.evt.changedTouches[0].clientX, y: e.evt.changedTouches[0].clientY }
+          : null);
+      if (upPt && distance(upPt, dimDown.clientPt) <= 10) {
+        setDrawPreview(null);
+        isPanningSingleRef.current = false;
+        lastPanPosRef.current = null;
+        panStartClientRef.current = null;
+        didPanDragRef.current = false;
+        selectWall(dimDown.wall.id);
+        onEditWallLength?.(dimDown.wall);
+        return;
+      }
+    }
 
     if (labelDown) {
       const upPt =
@@ -847,12 +871,21 @@ export function FloorplanCanvas({
     const pillW = 68;
     const pillH = 22;
 
+    const handleDimDown = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
+      const clientPt = getPointerClient(e);
+      if (clientPt) {
+        dimDownRef.current = { wall, clientPt };
+      }
+    };
+
     return (
       <Group
         key={`dim-${wall.id}`}
         x={midX + nx * offset}
         y={midY + ny * offset}
-        listening={false}
+        listening
+        onMouseDown={handleDimDown}
+        onTouchStart={handleDimDown}
       >
         <Rect
           x={-pillW / 2}
@@ -1071,9 +1104,6 @@ export function FloorplanCanvas({
             />
           ))}
 
-          {/* Cotas automáticas */}
-          {showDimensions && walls.map(renderDimensionLabel)}
-
           {/* Guias inteligentes tracejadas (Smart Guides) */}
           {drawPreview &&
             drawPreview.guides.map((g, idx) => (
@@ -1151,8 +1181,11 @@ export function FloorplanCanvas({
           )}
         </Layer>
 
-        {/* Camada 4: Rótulos dos cômodos sempre clicáveis e legíveis ACIMA dos móveis e paredes */}
-        <Layer>{rooms.map(renderRoomLabelPill)}</Layer>
+        {/* Camada 4: Rótulos dos cômodos e cotas clicáveis ACIMA dos móveis e paredes */}
+        <Layer>
+          {rooms.map(renderRoomLabelPill)}
+          {showDimensions && walls.map(renderDimensionLabel)}
+        </Layer>
       </Stage>
 
       {/* Dica discreta quando a prancheta está vazia */}

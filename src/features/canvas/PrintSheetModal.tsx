@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { CloudUpload, Download, FileText, Film, Share2, X } from 'lucide-react';
 import {
   getProjectFloors,
@@ -290,7 +290,7 @@ export function PrintSheetModal({
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
+        <m.div
           key="prancha-backdrop"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -305,7 +305,7 @@ export function PrintSheetModal({
           aria-modal="true"
           aria-labelledby="titulo-modal-prancha"
         >
-          <motion.div
+          <m.div
             key="prancha-content"
             initial={{ opacity: 0, y: 20, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -574,8 +574,8 @@ export function PrintSheetModal({
                 </button>
               </div>
             </div>
-          </motion.div>
-        </motion.div>
+          </m.div>
+        </m.div>
       )}
     </AnimatePresence>
   );

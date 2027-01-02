@@ -88,6 +88,14 @@ function scheduleAutosave(getState: () => FloorplanState) {
   }, 350);
 }
 
+export function parseMetersInput(raw: string): number | null {
+  const cleaned = raw.trim().replace(/\s*m$/i, '').replace(',', '.');
+  if (!cleaned) return null;
+  const val = Number(cleaned);
+  if (!Number.isFinite(val) || val <= 0) return null;
+  return Math.max(0.4, Math.min(30, val));
+}
+
 function computeSummary(walls: Wall[], rooms: Room[]) {
   const bounds = getFloorplanBounds(walls);
   const areaTotalM2 = Number(
@@ -221,6 +229,7 @@ interface FloorplanState {
 
   addWall: (rawStart: Point, rawEnd: Point, thresholdCm?: number) => void;
   addRectangularRoom: (cornerA: Point, cornerB: Point) => void;
+  resizeWallLength: (wallId: string, newLengthCm: number) => void;
   deleteWall: (wallId: string) => void;
 
   addOpeningOnWall: (wallId: string, offsetCm: number, type?: OpeningType) => Opening | null;
@@ -558,6 +567,67 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedWallId: null,
         selectedOpeningId: null,
         selectedFurnitureId: null,
+      });
+      void triggerLightImpact();
+      scheduleAutosave(get);
+    },
+
+    resizeWallLength: (wallId, newLengthCm) => {
+      const s = get();
+      const target = s.walls.find((w) => w.id === wallId);
+      if (!target) return;
+
+      const curLen = wallLength(target);
+      if (curLen < 1) return;
+
+      const clampedLen = Math.max(40, Math.min(3000, Math.round(newLengthCm * 2) / 2));
+      if (Math.abs(clampedLen - curLen) < 0.5) return;
+
+      const ux = (target.end.x - target.start.x) / curLen;
+      const uy = (target.end.y - target.start.y) / curLen;
+      const oldEnd = target.end;
+      const nextEnd: Point = {
+        x: Math.round((target.start.x + ux * clampedLen) * 2) / 2,
+        y: Math.round((target.start.y + uy * clampedLen) * 2) / 2,
+      };
+      const dx = nextEnd.x - oldEnd.x;
+      const dy = nextEnd.y - oldEnd.y;
+
+      const history = pushHistory();
+      const isAtOldEnd = (pt: Point) => distance(pt, oldEnd) <= 2;
+      const nextWalls = s.walls.map((w) => {
+        if (w.id === wallId) {
+          return { ...w, end: nextEnd };
+        }
+        const moveStart = isAtOldEnd(w.start);
+        const moveEnd = isAtOldEnd(w.end);
+        if (!moveStart && !moveEnd) return w;
+        return {
+          ...w,
+          start: moveStart ? { x: w.start.x + dx, y: w.start.y + dy } : w.start,
+          end: moveEnd ? { x: w.end.x + dx, y: w.end.y + dy } : w.end,
+        };
+      });
+
+      const nextWallMap = new Map(nextWalls.map((w) => [w.id, w]));
+      const nextOpenings = s.openings.map((o) => {
+        const w = nextWallMap.get(o.wallId);
+        if (!w) return o;
+        const wLen = wallLength(w);
+        const maxWidth = Math.max(30, wLen - 16);
+        const nextWidth = Math.min(o.widthCm, maxWidth);
+        const margin = Math.min(wLen / 2, nextWidth / 2 + 8);
+        const nextOffset = Math.max(margin, Math.min(wLen - margin, o.offsetCm));
+        if (nextWidth === o.widthCm && nextOffset === o.offsetCm) return o;
+        return { ...o, widthCm: nextWidth, offsetCm: nextOffset };
+      });
+
+      const nextRooms = detectRooms(nextWalls, s.rooms);
+      set({
+        ...history,
+        walls: nextWalls,
+        openings: nextOpenings,
+        rooms: nextRooms,
       });
       void triggerLightImpact();
       scheduleAutosave(get);

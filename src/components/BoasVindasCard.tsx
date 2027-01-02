@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { Stamp, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 
@@ -38,7 +38,7 @@ function BoasVindasForm({
   };
 
   return (
-    <motion.div
+    <m.div
       key="boas-vindas-fundo"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -53,7 +53,7 @@ function BoasVindasForm({
       aria-modal="true"
       aria-labelledby="titulo-boas-vindas"
     >
-      <motion.form
+      <m.form
         key="boas-vindas-cartao"
         onSubmit={handleSubmit}
         initial={{ opacity: 0, y: 24, scale: 0.98 }}
@@ -165,8 +165,8 @@ function BoasVindasForm({
             </button>
           )}
         </div>
-      </motion.form>
-    </motion.div>
+      </m.form>
+    </m.div>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   Award,
   CheckCircle2,
@@ -100,7 +100,7 @@ export function MissionPill({ project }: MissionPillProps) {
 
       <AnimatePresence>
         {isCelebrating && (
-          <motion.div
+          <m.div
             initial={{ opacity: 0, y: -6, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4 }}
@@ -123,11 +123,11 @@ export function MissionPill({ project }: MissionPillProps) {
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
-          </motion.div>
+          </m.div>
         )}
 
         {expanded && (
-          <motion.div
+          <m.div
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
@@ -172,7 +172,7 @@ export function MissionPill({ project }: MissionPillProps) {
             >
               Sair deste desafio (sem perda)
             </button>
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
     </div>

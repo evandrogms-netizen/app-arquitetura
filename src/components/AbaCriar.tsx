@@ -15,7 +15,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 
 const Maquete3DModal = lazy(
   () => import('../features/maquete3d/Maquete3DModal'),
@@ -40,10 +40,10 @@ const PrintSheetModal = lazy(() =>
 import { MissionPill } from '../features/canvas/MissionPill';
 import { FloorPill } from '../features/canvas/FloorPill';
 import { SunControlBar } from '../features/sun/SunControlBar';
-import { formatAreaM2, getFloorplanBounds } from '../features/canvas/geometry';
+import { formatAreaM2, getFloorplanBounds, wallLength } from '../features/canvas/geometry';
 import { analyzeFloorplan } from '../services/architectRules';
 import { useAppStore } from '../store/useAppStore';
-import { useFloorplanStore } from '../store/useFloorplanStore';
+import { parseMetersInput, useFloorplanStore } from '../store/useFloorplanStore';
 import {
   getOpeningSpec,
   OPENING_CATALOG,
@@ -100,6 +100,7 @@ export function AbaCriar() {
   const selectedRoomId = useFloorplanStore((s) => s.selectedRoomId);
   const selectedFurnitureId = useFloorplanStore((s) => s.selectedFurnitureId);
   const clearSelection = useFloorplanStore((s) => s.clearSelection);
+  const resizeWallLength = useFloorplanStore((s) => s.resizeWallLength);
   const deleteWall = useFloorplanStore((s) => s.deleteWall);
   const flipOpening = useFloorplanStore((s) => s.flipOpening);
   const resizeOpening = useFloorplanStore((s) => s.resizeOpening);
@@ -129,6 +130,8 @@ export function AbaCriar() {
   const [renameDraft, setRenameDraft] = useState(nome);
   const [quickRenameRoomId, setQuickRenameRoomId] = useState<string | null>(null);
   const [quickRenameDraft, setQuickRenameDraft] = useState('');
+  const [editWallLengthId, setEditWallLengthId] = useState<string | null>(null);
+  const [editWallLengthDraft, setEditWallLengthDraft] = useState('');
   const [furnitureOpen, setFurnitureOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -291,8 +294,14 @@ export function AbaCriar() {
           showToast('Toque em cima de uma parede azul para encaixar!', 2000)
         }
         onQuickRenameRoom={(room) => {
+          setEditWallLengthId(null);
           setQuickRenameRoomId(room.id);
           setQuickRenameDraft(room.name);
+        }}
+        onEditWallLength={(wall) => {
+          setQuickRenameRoomId(null);
+          setEditWallLengthId(wall.id);
+          setEditWallLengthDraft((wallLength(wall) / 100).toFixed(2).replace('.', ','));
         }}
         onViewportApiReady={handleViewportReady}
       />
@@ -468,6 +477,74 @@ export function AbaCriar() {
                 type="button"
                 onClick={() => setQuickRenameRoomId(null)}
                 aria-label="Cancelar edição do nome"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+                style={{ color: 'var(--texto-suave)' }}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </form>
+          )}
+
+          {/* Mini balão flutuante para digitar a medida exata da parede (cota) */}
+          {editWallLengthId && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const parsedM = parseMetersInput(editWallLengthDraft);
+                if (parsedM === null) {
+                  showToast('Digite uma medida válida em metros (ex.: 4,5).', 2400);
+                  return;
+                }
+                resizeWallLength(editWallLengthId, parsedM * 100);
+                setEditWallLengthId(null);
+                showToast(`Parede ajustada para ${parsedM.toFixed(2).replace('.', ',')} m`);
+              }}
+              className="pointer-events-auto card-papel flex w-full max-w-xs items-center gap-1.5 rounded-2xl p-2 shadow-lg"
+              role="dialog"
+              aria-label="Medida exata da parede em metros"
+            >
+              <label htmlFor="input-medida-parede-exata" className="sr-only">
+                Comprimento da parede em metros
+              </label>
+              <input
+                id="input-medida-parede-exata"
+                type="text"
+                inputMode="decimal"
+                autoFocus
+                maxLength={8}
+                value={editWallLengthDraft}
+                onChange={(e) => setEditWallLengthDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setEditWallLengthId(null);
+                  }
+                }}
+                placeholder="Ex.: 4,50"
+                className="numero-medida min-h-[44px] min-w-0 flex-1 rounded-xl border px-3 text-xs font-bold outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  borderColor: 'var(--borda)',
+                  color: 'var(--texto)',
+                }}
+              />
+              <span className="text-xs font-bold" style={{ color: 'var(--texto-suave)' }}>
+                m
+              </span>
+              <button
+                id="botao-aplicar-medida-parede"
+                type="submit"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl px-3.5 text-xs font-bold transition active:scale-95"
+                style={{
+                  backgroundColor: 'var(--primaria)',
+                  color: 'var(--primaria-texto)',
+                }}
+              >
+                Aplicar
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditWallLengthId(null)}
+                aria-label="Cancelar edição da medida"
                 className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
                 style={{ color: 'var(--texto-suave)' }}
               >
@@ -959,7 +1036,7 @@ export function AbaCriar() {
             className="fixed inset-0 z-50 flex items-center justify-center p-5"
             style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))' }}
           >
-            <motion.button
+            <m.button
               type="button"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -968,7 +1045,7 @@ export function AbaCriar() {
               aria-label="Cancelar"
               className="absolute inset-0 bg-black/45"
             />
-            <motion.div
+            <m.div
               role="dialog"
               aria-modal="true"
               aria-labelledby="titulo-nova-folha"
@@ -1013,7 +1090,7 @@ export function AbaCriar() {
                   Criar nova folha
                 </button>
               </div>
-            </motion.div>
+            </m.div>
           </div>
         )}
       </AnimatePresence>
@@ -1025,7 +1102,7 @@ export function AbaCriar() {
             className="fixed inset-0 z-50 flex items-center justify-center p-5"
             style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))' }}
           >
-            <motion.button
+            <m.button
               type="button"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1034,7 +1111,7 @@ export function AbaCriar() {
               aria-label="Fechar"
               className="absolute inset-0 bg-black/45"
             />
-            <motion.form
+            <m.form
               role="dialog"
               aria-modal="true"
               aria-labelledby="titulo-renomear"
@@ -1094,7 +1171,7 @@ export function AbaCriar() {
                   Salvar nome
                 </button>
               </div>
-            </motion.form>
+            </m.form>
           </div>
         )}
       </AnimatePresence>

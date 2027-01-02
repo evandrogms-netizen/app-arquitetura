@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { AnimatePresence, domAnimation, LazyMotion, m, MotionConfig } from 'motion/react';
 import { TopBar } from './components/TopBar';
 import { BottomNav } from './components/BottomNav';
 import { BoasVindasCard } from './components/BoasVindasCard';
@@ -142,59 +142,63 @@ export function App() {
 
   if (!showApp) {
     return (
-      <MotionConfig reducedMotion="user">
-        <Suspense fallback={<PaperLoadingShell />}>
-          <DownloadLandingPage onOpenWebApp={handleOpenWebApp} />
-        </Suspense>
-      </MotionConfig>
+      <LazyMotion features={domAnimation}>
+        <MotionConfig reducedMotion="user">
+          <Suspense fallback={<PaperLoadingShell />}>
+            <DownloadLandingPage onOpenWebApp={handleOpenWebApp} />
+          </Suspense>
+        </MotionConfig>
+      </LazyMotion>
     );
   }
 
   const modoPrancheta = abaAtiva === 'criar';
 
   return (
-    <MotionConfig reducedMotion="user">
-      <div className="min-h-dvh flex flex-col">
-        <UpdateBanner
-          update={readyUpdate}
-          onDismiss={() => setReadyUpdate(null)}
-        />
+    <LazyMotion features={domAnimation}>
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-dvh flex flex-col">
+          <UpdateBanner
+            update={readyUpdate}
+            onDismiss={() => setReadyUpdate(null)}
+          />
 
-        {!modoPrancheta && <TopBar />}
+          {!modoPrancheta && <TopBar />}
 
-        {modoPrancheta ? (
-          <main className="w-full flex-1 px-0 pt-0">
-            <Suspense fallback={<PaperLoadingShell />}>
-              <AbaCriar />
-            </Suspense>
-          </main>
-        ) : (
-          <main
-            className="mx-auto w-full max-w-lg flex-1 px-4 pt-3"
-            style={{ paddingBottom: 'calc(5.5rem + env(safe-area-inset-bottom, 0px))' }}
-          >
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={abaAtiva}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.16, ease: 'easeOut' }}
-              >
-                <Suspense fallback={<TabLoadingShell />}>
-                  {abaAtiva === 'projetos' && <AbaProjetos />}
-                  {abaAtiva === 'missoes' && <AbaMissoes />}
-                  {abaAtiva === 'guia' && <AbaGuia />}
-                </Suspense>
-              </motion.div>
-            </AnimatePresence>
-          </main>
-        )}
+          {modoPrancheta ? (
+            <main className="w-full flex-1 px-0 pt-0">
+              <Suspense fallback={<PaperLoadingShell />}>
+                <AbaCriar />
+              </Suspense>
+            </main>
+          ) : (
+            <main
+              className="mx-auto w-full max-w-lg flex-1 px-4 pt-3"
+              style={{ paddingBottom: 'calc(5.5rem + env(safe-area-inset-bottom, 0px))' }}
+            >
+              <AnimatePresence mode="wait">
+                <m.div
+                  key={abaAtiva}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: 'easeOut' }}
+                >
+                  <Suspense fallback={<TabLoadingShell />}>
+                    {abaAtiva === 'projetos' && <AbaProjetos />}
+                    {abaAtiva === 'missoes' && <AbaMissoes />}
+                    {abaAtiva === 'guia' && <AbaGuia />}
+                  </Suspense>
+                </m.div>
+              </AnimatePresence>
+            </main>
+          )}
 
-        <BottomNav />
-        <BoasVindasCard />
-      </div>
-    </MotionConfig>
+          <BottomNav />
+          <BoasVindasCard />
+        </div>
+      </MotionConfig>
+    </LazyMotion>
   );
 }
 
