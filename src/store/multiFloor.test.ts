@@ -143,4 +143,22 @@ describe('múltiplos pavimentos (1º ao 4º andar)', () => {
     expect(state.y).toBe(2.8);
     expect(state.grounded).toBe(true);
   });
+
+  it('undo e redo preservam outros andares e sincronizam floors imediatamente', () => {
+    const store = useFloorplanStore.getState();
+    store.addWall({ x: 0, y: 0 }, { x: 400, y: 0 });
+    store.addFloor(false);
+    useFloorplanStore.getState().addWall({ x: 0, y: 0 }, { x: 300, y: 0 });
+    expect(useFloorplanStore.getState().walls).toHaveLength(1);
+
+    useFloorplanStore.getState().undo();
+    expect(useFloorplanStore.getState().walls).toHaveLength(0);
+    expect(useFloorplanStore.getState().floors[1].walls).toHaveLength(0);
+    expect(useFloorplanStore.getState().floors[0].walls).toHaveLength(1);
+
+    useFloorplanStore.getState().redo();
+    expect(useFloorplanStore.getState().walls).toHaveLength(1);
+    expect(useFloorplanStore.getState().floors[1].walls).toHaveLength(1);
+    expect(useFloorplanStore.getState().floors[0].walls).toHaveLength(1);
+  });
 });

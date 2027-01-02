@@ -53,7 +53,7 @@ export function FloorPill({
               }}
               aria-pressed={active}
               aria-label={`Ir para o ${floor.level}º andar`}
-              className="numero-medida inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl px-2 text-xs font-bold transition active:scale-95"
+              className="numero-medida inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl px-2 text-xs font-bold transition active:scale-95"
               style={{
                 backgroundColor: active ? 'var(--primaria)' : 'transparent',
                 color: active ? '#FFFFFF' : 'var(--texto-suave)',
@@ -71,7 +71,7 @@ export function FloorPill({
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-expanded={menuOpen}
             aria-label="Adicionar andar"
-            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap transition active:scale-95"
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap transition active:scale-95"
             style={{
               backgroundColor: menuOpen ? 'var(--terracota)' : 'var(--musgo-suave)',
               color: menuOpen ? '#FFFFFF' : 'var(--musgo)',
@@ -92,10 +92,10 @@ export function FloorPill({
             }}
             aria-label={`Apagar ${topLevel}º andar`}
             title={`Apagar ${topLevel}º andar`}
-            className="inline-flex min-h-[38px] min-w-[36px] items-center justify-center rounded-xl transition active:scale-95"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition active:scale-95"
             style={{ color: 'var(--terracota)' }}
           >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
           </button>
         )}
       </div>

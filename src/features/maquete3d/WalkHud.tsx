@@ -462,6 +462,43 @@ export function WalkHud({
           </svg>
         </button>
 
+        {allFloors.length > 1 && !mapOpen && (
+          <div
+            className="flex items-center gap-1 rounded-2xl border p-1 shadow-md backdrop-blur-md"
+            style={{
+              backgroundColor: isDark
+                ? 'rgba(19, 41, 61, 0.86)'
+                : 'rgba(247, 244, 237, 0.9)',
+              borderColor: 'var(--borda-forte)',
+            }}
+            role="group"
+            aria-label="Trocar de andar rapidamente"
+          >
+            {allFloors.map((f) => {
+              const selected = f.level === currentFloor;
+              return (
+                <button
+                  key={`quick-floor-${f.level}`}
+                  type="button"
+                  onClick={() => {
+                    onSelectFloor?.(f.level);
+                    onTeleport({ x: playerPose.x, z: playerPose.z }, f.level);
+                  }}
+                  aria-pressed={selected}
+                  aria-label={`Ir para o ${f.level}º andar`}
+                  className="numero-medida inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl px-1.5 text-[11px] font-bold transition active:scale-95"
+                  style={{
+                    backgroundColor: selected ? 'var(--primaria)' : 'transparent',
+                    color: selected ? '#FFFFFF' : 'var(--texto-suave)',
+                  }}
+                >
+                  {f.level}º
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {mapOpen && (activeFloorData.rooms.length > 0 || allFloors.length > 1) && (
           <div
             className="card-papel flex max-h-[46dvh] max-w-[220px] flex-col gap-1.5 overflow-y-auto rounded-2xl p-2 shadow-lg"
@@ -481,7 +518,7 @@ export function WalkHud({
                         onSelectFloor?.(f.level);
                         onTeleport({ x: playerPose.x, z: playerPose.z }, f.level);
                       }}
-                      className="numero-medida inline-flex min-h-[38px] flex-1 items-center justify-center rounded-xl px-1.5 text-[11px] font-bold transition active:scale-95"
+                      className="numero-medida inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl px-1.5 text-[11px] font-bold transition active:scale-95"
                       style={{
                         backgroundColor: selected ? 'var(--primaria)' : 'var(--bg-app)',
                         color: selected ? '#FFFFFF' : 'var(--texto-suave)',

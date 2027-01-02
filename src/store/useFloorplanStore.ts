@@ -834,8 +834,13 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       const previous = s.past[s.past.length - 1];
       const nextPast = s.past.slice(0, -1);
       const currentSnap = cloneSnapshot(s);
+      const restored = cloneSnapshot(previous);
       set({
-        ...cloneSnapshot(previous),
+        ...restored,
+        floors: syncActiveIntoFloors(s.floors, s.activeFloor, {
+          heightCm: s.heightCm,
+          ...restored,
+        }),
         past: nextPast,
         future: [currentSnap, ...s.future].slice(0, MAX_HISTORY),
         selectedOpeningId: null,
@@ -852,8 +857,13 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       const next = s.future[0];
       const nextFuture = s.future.slice(1);
       const currentSnap = cloneSnapshot(s);
+      const restored = cloneSnapshot(next);
       set({
-        ...cloneSnapshot(next),
+        ...restored,
+        floors: syncActiveIntoFloors(s.floors, s.activeFloor, {
+          heightCm: s.heightCm,
+          ...restored,
+        }),
         past: [...s.past, currentSnap].slice(-MAX_HISTORY),
         future: nextFuture,
         selectedOpeningId: null,
