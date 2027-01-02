@@ -63,6 +63,7 @@ interface FloorplanCanvasProps {
   sunEnabled?: boolean;
   sunHour?: number;
   onEmptyOpeningTap?: () => void;
+  onQuickRenameRoom?: (room: Room) => void;
   onViewportApiReady?: (api: {
     zoomIn: () => void;
     zoomOut: () => void;
@@ -87,6 +88,7 @@ export function FloorplanCanvas({
   sunEnabled = false,
   sunHour = 10,
   onEmptyOpeningTap,
+  onQuickRenameRoom,
   onViewportApiReady,
 }: FloorplanCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -627,8 +629,27 @@ export function FloorplanCanvas({
     const pillH = nameFontSize + areaFontSize + 18;
     const isSelected = room.id === selectedRoomId;
 
+    const canQuickRename = activeTool !== 'parede';
+
     return (
-      <Group key={`lbl-${room.id}`} x={center.x} y={center.y} listening={false}>
+      <Group
+        key={`lbl-${room.id}`}
+        x={center.x}
+        y={center.y}
+        listening={canQuickRename}
+        onClick={(e) => {
+          if (!canQuickRename) return;
+          e.cancelBubble = true;
+          selectRoom(room.id);
+          onQuickRenameRoom?.(room);
+        }}
+        onTap={(e) => {
+          if (!canQuickRename) return;
+          e.cancelBubble = true;
+          selectRoom(room.id);
+          onQuickRenameRoom?.(room);
+        }}
+      >
         <Rect
           x={-pillW / 2}
           y={-pillH / 2}

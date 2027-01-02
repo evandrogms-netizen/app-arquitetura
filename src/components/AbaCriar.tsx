@@ -127,6 +127,8 @@ export function AbaCriar() {
   const [newSheetModalOpen, setNewSheetModalOpen] = useState(false);
   const [renameModalOpen, setRenameModalOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState(nome);
+  const [quickRenameRoomId, setQuickRenameRoomId] = useState<string | null>(null);
+  const [quickRenameDraft, setQuickRenameDraft] = useState('');
   const [furnitureOpen, setFurnitureOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -288,6 +290,10 @@ export function AbaCriar() {
         onEmptyOpeningTap={() =>
           showToast('Toque em cima de uma parede azul para encaixar!', 2000)
         }
+        onQuickRenameRoom={(room) => {
+          setQuickRenameRoomId(room.id);
+          setQuickRenameDraft(room.name);
+        }}
         onViewportApiReady={handleViewportReady}
       />
 
@@ -415,6 +421,61 @@ export function AbaCriar() {
           </div>
 
           {/* Aviso temporário suave (toast) */}
+          {/* Mini balão flutuante de edição rápida ao tocar no nome do cômodo */}
+          {quickRenameRoomId && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateRoom(quickRenameRoomId, { name: quickRenameDraft.trim() || 'Cômodo' });
+                setQuickRenameRoomId(null);
+              }}
+              className="pointer-events-auto card-papel flex w-full max-w-xs items-center gap-1.5 rounded-2xl p-2 shadow-lg"
+              role="dialog"
+              aria-label="Editar nome do cômodo"
+            >
+              <input
+                id="input-renomear-comodo-rapido"
+                type="text"
+                autoFocus
+                maxLength={24}
+                value={quickRenameDraft}
+                onChange={(e) => setQuickRenameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setQuickRenameRoomId(null);
+                  }
+                }}
+                placeholder="Ex.: Quarto do Lucas"
+                className="min-h-[44px] min-w-0 flex-1 rounded-xl border px-3 text-xs font-bold outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-app)',
+                  borderColor: 'var(--borda)',
+                  color: 'var(--texto)',
+                }}
+              />
+              <button
+                id="botao-salvar-nome-comodo-rapido"
+                type="submit"
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl px-3.5 text-xs font-bold transition active:scale-95"
+                style={{
+                  backgroundColor: 'var(--primaria)',
+                  color: '#FFFFFF',
+                }}
+              >
+                Salvar
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickRenameRoomId(null)}
+                aria-label="Cancelar edição do nome"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+                style={{ color: 'var(--texto-suave)' }}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </form>
+          )}
+
           {toastMsg && (
             <div
               role="status"

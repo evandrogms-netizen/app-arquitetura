@@ -71,4 +71,28 @@ describe('furnitureCatalog — Expansão V1.2', () => {
     expect(searchCatalogItems('churras').length).toBeGreaterThanOrEqual(3);
     expect(searchCatalogItems('pergolado').length).toBeGreaterThanOrEqual(2);
   });
+
+  it('inclui novas escadas, elevador, guarda-corpo, iluminação e itens divertidos', () => {
+    const newIds = [
+      'escada-reta',
+      'escada-l',
+      'escada-caracol',
+      'elevador-residencial',
+      'guarda-corpo',
+      'lustre-pendente',
+      'ventilador-teto',
+      'ar-condicionado-split',
+      'beliche-escrivaninha',
+      'cama-escorregador',
+      'fliperama',
+      'simulador-corrida',
+      'escorregador-piscina',
+      'casa-arvore',
+      'quadra-basquete',
+      'quadra-futebol',
+    ];
+    for (const id of newIds) {
+      expect(findCatalogItem(id), `Novo item ausente: ${id}`).toBeDefined();
+    }
+  });
 });
