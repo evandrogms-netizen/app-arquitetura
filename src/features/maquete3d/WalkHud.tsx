@@ -594,16 +594,6 @@ export function WalkHud({
         </div>
       </div>
 
-      {/* Dica curtinha e discreta (oculta em paisagem muito baixa) */}
-      <div
-        className="pointer-events-none fixed bottom-20 left-1/2 z-10 hidden -translate-x-1/2 rounded-full px-3 py-1 text-[10px] font-semibold opacity-80 sm:block"
-        style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 80%, transparent)',
-          color: 'var(--texto-suave)',
-        }}
-      >
-        Esquerda: andar · Direita: olhar 360° · Pinça: aproximar
-      </div>
     </div>
   );
 }

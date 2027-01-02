@@ -8,6 +8,7 @@ import {
 } from '../../types/floorplan';
 import { resolveWallStrokeColor, wallLength } from '../canvas/geometry';
 import { buildFurnitureMesh } from './furniture3D';
+import { getProceduralTexture } from './proceduralTextures';
 import { buildRoofMesh } from './roof3D';
 import {
   cmToMeters,
@@ -149,9 +150,21 @@ export function buildHouseGroup({
     const floorKey = `${room.floorMaterial}|${floorColor}`;
     let floorMat = floorMatCache.get(floorKey);
     if (!floorMat) {
+      const m = room.floorMaterial;
+      const texKind =
+        m.includes('madeira') || m.includes('deck') || m.includes('taco') || m.includes('laminado')
+          ? 'wood'
+          : m.includes('grama') || m.includes('jardim')
+            ? 'grass'
+            : m === 'agua-piscina' || m.includes('concreto') || m.includes('cimento')
+              ? null
+              : 'tile';
+      const map = texKind ? getProceduralTexture(texKind) : null;
+
       floorMat = new THREE.MeshStandardMaterial({
         color: floorColor,
-        roughness: room.floorMaterial === 'agua-piscina' ? 0.16 : 0.85,
+        map,
+        roughness: room.floorMaterial === 'agua-piscina' ? 0.16 : texKind === 'grass' ? 0.94 : 0.82,
         metalness: room.floorMaterial === 'agua-piscina' ? 0.18 : 0.02,
         side: THREE.DoubleSide,
       });
