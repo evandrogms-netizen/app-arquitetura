@@ -353,6 +353,7 @@ export function FloorplanCanvas({
 
   const handleStageDown = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
     if (isPinchingRef.current) return;
+    if (labelDownRef.current || dimDownRef.current) return;
     if ('touches' in e.evt && e.evt.touches.length >= 2) {
       setDrawPreview(null);
       return;

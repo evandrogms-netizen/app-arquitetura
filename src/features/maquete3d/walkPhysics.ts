@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { isWindowOpening, type FloorplanProject, type Opening, type Point, type Wall } from '../../types/floorplan';
 import { getWallSegmentsWithOpenings, pointInPolygon, polygonCentroid } from '../canvas/geometry';
+import { getContactShadowTexture } from './proceduralTextures';
 import { cmToMeters, toWorld3D } from './sceneMath';
 
 const WALK_SPEED = 3.2;
@@ -529,8 +530,80 @@ export function stepWalkPhysics(
   return actualSpeed;
 }
 
+export interface AvatarColors {
+  shirt: string;
+  cap: string;
+  hair: string;
+}
+
+export const DEFAULT_AVATAR_COLORS: AvatarColors = {
+  shirt: '#1D4E6B',
+  cap: '#D95D39',
+  hair: '#3A281E',
+};
+
+export const AVATAR_SHIRT_PRESETS: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: '#1D4E6B', label: 'Azul técnico' },
+  { hex: '#D95D39', label: 'Terracota' },
+  { hex: '#3E7B5B', label: 'Verde musgo' },
+  { hex: '#C99A2E', label: 'Mostarda' },
+  { hex: '#2F3A44', label: 'Grafite' },
+  { hex: '#7A548E', label: 'Ameixa' },
+];
+
+export const AVATAR_CAP_PRESETS: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: '#D95D39', label: 'Terracota' },
+  { hex: '#1D4E6B', label: 'Azul' },
+  { hex: '#3E7B5B', label: 'Verde' },
+  { hex: '#E0B23D', label: 'Amarelo' },
+  { hex: '#ECEAE4', label: 'Branco' },
+  { hex: '#2B2D2F', label: 'Preto' },
+];
+
+export const AVATAR_HAIR_PRESETS: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: '#3A281E', label: 'Castanho escuro' },
+  { hex: '#1E1B18', label: 'Preto' },
+  { hex: '#7A4F2B', label: 'Castanho claro' },
+  { hex: '#C69749', label: 'Loiro' },
+  { hex: '#9E472A', label: 'Ruivo' },
+  { hex: '#8E9296', label: 'Grisalho' },
+];
+
+const AVATAR_COLORS_STORAGE_KEY = 'tracolab_avatar_colors_v1';
+
+export function loadAvatarColors(): AvatarColors {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { ...DEFAULT_AVATAR_COLORS };
+    }
+    const raw = window.localStorage.getItem(AVATAR_COLORS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_AVATAR_COLORS };
+    const parsed = JSON.parse(raw) as Partial<AvatarColors>;
+    const isHex = (v: unknown): v is string =>
+      typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
+    return {
+      shirt: isHex(parsed.shirt) ? parsed.shirt : DEFAULT_AVATAR_COLORS.shirt,
+      cap: isHex(parsed.cap) ? parsed.cap : DEFAULT_AVATAR_COLORS.cap,
+      hair: isHex(parsed.hair) ? parsed.hair : DEFAULT_AVATAR_COLORS.hair,
+    };
+  } catch {
+    return { ...DEFAULT_AVATAR_COLORS };
+  }
+}
+
+export function saveAvatarColors(colors: AvatarColors): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(AVATAR_COLORS_STORAGE_KEY, JSON.stringify(colors));
+    }
+  } catch {
+    // Sem bloqueio caso o armazenamento esteja cheio ou restrito
+  }
+}
+
 export interface AvatarController {
   group: THREE.Group;
+  setColors: (colors: Partial<AvatarColors>) => void;
   updateAnimation: (
     speedMps: number,
     grounded: boolean,
@@ -541,13 +614,36 @@ export interface AvatarController {
 }
 
 /** Bonequinho arquiteto low-poly articulado estilo Roblox/maquete */
-export function createAvatarMesh(): AvatarController {
+export function createAvatarMesh(initialColors?: Partial<AvatarColors>): AvatarController {
+  const colors: AvatarColors = {
+    shirt: initialColors?.shirt ?? DEFAULT_AVATAR_COLORS.shirt,
+    cap: initialColors?.cap ?? DEFAULT_AVATAR_COLORS.cap,
+    hair: initialColors?.hair ?? DEFAULT_AVATAR_COLORS.hair,
+  };
+
   const group = new THREE.Group();
   const skinMat = new THREE.MeshStandardMaterial({ color: '#F1CBA9', roughness: 0.72 });
-  const shirtMat = new THREE.MeshStandardMaterial({ color: '#1D4E6B', roughness: 0.65 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: colors.shirt, roughness: 0.65 });
   const pantsMat = new THREE.MeshStandardMaterial({ color: '#2F3A44', roughness: 0.78 });
-  const capMat = new THREE.MeshStandardMaterial({ color: '#D95D39', roughness: 0.6 });
+  const capMat = new THREE.MeshStandardMaterial({ color: colors.cap, roughness: 0.6 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: colors.hair, roughness: 0.78 });
   const shoeMat = new THREE.MeshStandardMaterial({ color: '#ECEAE4', roughness: 0.75 });
+
+  // Sombra de contato radial leve sob os pés do arquiteto
+  const shadowTex = getContactShadowTexture();
+  if (shadowTex) {
+    const shadowGeo = new THREE.PlaneGeometry(0.92, 0.92);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
+    shadowDisc.position.y = 0.014;
+    shadowDisc.renderOrder = 2;
+    group.add(shadowDisc);
+  }
 
   const makeBox = (w: number, h: number, d: number, m: THREE.Material) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -581,7 +677,7 @@ export function createAvatarMesh(): AvatarController {
   torso.position.y = 1.0;
   body.add(torso);
 
-  // Crachá terracota no peito
+  // Crachá no peito acompanha cor do boné
   const badge = makeBox(0.12, 0.12, 0.03, capMat);
   badge.position.set(0.1, 1.1, -0.13);
   body.add(badge);
@@ -605,10 +701,22 @@ export function createAvatarMesh(): AvatarController {
   rightArm.add(raMesh, rHand);
   body.add(rightArm);
 
-  // Cabeça + boné terracota
+  // Cabeça + cabelo + boné
   const head = makeBox(0.32, 0.32, 0.32, skinMat);
   head.position.y = 1.46;
   body.add(head);
+
+  const hairBack = makeBox(0.34, 0.18, 0.1, hairMat);
+  hairBack.position.set(0, 1.49, 0.14);
+  body.add(hairBack);
+
+  const hairLeft = makeBox(0.05, 0.12, 0.24, hairMat);
+  hairLeft.position.set(-0.16, 1.52, 0.02);
+  body.add(hairLeft);
+
+  const hairRight = makeBox(0.05, 0.12, 0.24, hairMat);
+  hairRight.position.set(0.16, 1.52, 0.02);
+  body.add(hairRight);
 
   const capCrown = makeBox(0.35, 0.12, 0.35, capMat);
   capCrown.position.y = 1.64;
@@ -624,6 +732,11 @@ export function createAvatarMesh(): AvatarController {
 
   return {
     group,
+    setColors: (next) => {
+      if (next.shirt) shirtMat.color.set(next.shirt);
+      if (next.cap) capMat.color.set(next.cap);
+      if (next.hair) hairMat.color.set(next.hair);
+    },
     updateAnimation: (speedMps, grounded, elapsed, dt, reducedMotion = false) => {
       const k = frameEase(0.22, dt);
       if (speedMps > 0.15 && grounded) {

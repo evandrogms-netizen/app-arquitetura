@@ -14,8 +14,13 @@ import {
   resolveWallStrokeColor,
   wallLength,
 } from '../canvas/geometry';
+import { findCatalogItem } from '../../data/furnitureCatalog';
 import { buildFurnitureMesh } from './furniture3D';
-import { getProceduralTexture } from './proceduralTextures';
+import {
+  getContactShadowTexture,
+  getProceduralTexture,
+  type ProceduralTextureKind,
+} from './proceduralTextures';
 import { buildRoofMesh } from './roof3D';
 import {
   cmToMeters,
@@ -101,6 +106,8 @@ export interface BuildHouseGroupResult {
   floorElevationsM: Record<number, number>;
   floorHeightsM: Record<number, number>;
   stairZones: StairZone3D[];
+  waterTextures: THREE.CanvasTexture[];
+  emissiveMaterials: THREE.MeshStandardMaterial[];
   sphere: ReturnType<typeof computeProjectBoundingSphere>;
 }
 
@@ -144,6 +151,18 @@ export function buildHouseGroup({
   const floorElevationsM: Record<number, number> = {};
   const floorHeightsM: Record<number, number> = {};
   const stairZones: StairZone3D[] = [];
+  const waterTextures: THREE.CanvasTexture[] = [];
+  const emissiveMaterials: THREE.MeshStandardMaterial[] = [];
+  const seenWaterTex = new Set<THREE.CanvasTexture>();
+
+  const shadowTex = getContactShadowTexture();
+  const contactShadowMat = shadowTex
+    ? new THREE.MeshBasicMaterial({
+        map: shadowTex,
+        transparent: true,
+        depthWrite: false,
+      })
+    : null;
 
   const sphere = computeProjectBoundingSphere(project);
   const maxVisibleFloorInCut =
@@ -179,11 +198,16 @@ export function buildHouseGroup({
   const floorMatCache = new Map<string, THREE.MeshStandardMaterial>();
   const defaultWallColor = isDark ? '#DCE6EE' : '#F6F3EC';
   const capColor = isDark ? '#68B0D8' : '#2B2D2F';
+  const plasterTex = getProceduralTexture('plaster');
   const wallMatCache = new Map<string, THREE.MeshStandardMaterial>();
   const getWallMat = (colorHex: string) => {
     let mat = wallMatCache.get(colorHex);
     if (!mat) {
-      mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.82 });
+      mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        map: plasterTex,
+        roughness: 0.84,
+      });
       wallMatCache.set(colorHex, mat);
     }
     return mat;
@@ -417,22 +441,43 @@ export function buildHouseGroup({
       const floorKey = `${room.floorMaterial}|${floorColor}`;
       let floorMat = floorMatCache.get(floorKey);
       if (!floorMat) {
-        const m = room.floorMaterial;
-        const texKind =
+        const m = room.floorMaterial.toLowerCase();
+        const texKind: ProceduralTextureKind | null =
           m.includes('madeira') || m.includes('deck') || m.includes('taco') || m.includes('laminado')
             ? 'wood'
             : m.includes('grama') || m.includes('jardim')
               ? 'grass'
-              : m === 'agua-piscina' || m.includes('concreto') || m.includes('cimento')
-                ? null
-                : 'tile';
+              : m === 'agua-piscina' || m.includes('piscina')
+                ? 'water'
+                : m.includes('marmore') || m.includes('granito')
+                  ? 'marble'
+                  : m.includes('pedra') || m.includes('varanda') || m.includes('calcada') || m.includes('areia')
+                    ? 'stone'
+                    : m.includes('asfalto') || m.includes('concreto') || m.includes('cimento')
+                      ? 'asphalt'
+                      : m.includes('carpete') || m.includes('tapete')
+                        ? 'carpet'
+                        : m.includes('tijolo')
+                          ? 'brick'
+                          : 'tile';
         const map = texKind ? getProceduralTexture(texKind) : null;
+        if (texKind === 'water' && map && !seenWaterTex.has(map)) {
+          seenWaterTex.add(map);
+          waterTextures.push(map);
+        }
 
         floorMat = new THREE.MeshStandardMaterial({
           color: floorColor,
           map,
-          roughness: room.floorMaterial === 'agua-piscina' ? 0.16 : texKind === 'grass' ? 0.94 : 0.82,
-          metalness: room.floorMaterial === 'agua-piscina' ? 0.18 : 0.02,
+          roughness:
+            texKind === 'water'
+              ? 0.14
+              : texKind === 'marble'
+                ? 0.32
+                : texKind === 'grass' || texKind === 'carpet'
+                  ? 0.94
+                  : 0.82,
+          metalness: texKind === 'water' ? 0.18 : 0.02,
           side: THREE.DoubleSide,
         });
         floorMatCache.set(floorKey, floorMat);
@@ -667,10 +712,66 @@ export function buildHouseGroup({
     }
 
     // Móveis low-poly deste pavimento
+    const contactGeo = contactShadowMat ? new THREE.PlaneGeometry(1, 1) : null;
+    if (contactGeo) contactGeo.rotateX(-Math.PI / 2);
+    const emissiveCloneMap = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
     for (const item of floor.furniture) {
       const pos = toWorld3D({ x: item.x, y: item.y }, centerCm);
       const meshGroup = buildFurnitureMesh(item);
       meshGroup.position.set(pos.x, 0.01, pos.z);
+
+      const idLower = item.catalogId.toLowerCase();
+      const shape = findCatalogItem(item.catalogId)?.shape;
+      const isFlatOrSuspended =
+        shape === 'rug' ||
+        shape === 'bath-rug' ||
+        shape === 'pool' ||
+        shape === 'pool-round' ||
+        shape === 'ceiling-item' ||
+        shape === 'stair' ||
+        shape === 'railing' ||
+        shape === 'pergola' ||
+        shape === 'person' ||
+        shape === 'pet' ||
+        idLower.includes('tapete') ||
+        idLower.includes('piscina') ||
+        idLower.includes('escada') ||
+        idLower.includes('elevador') ||
+        idLower.includes('quadra');
+
+      if (contactShadowMat && contactGeo && !isFlatOrSuspended) {
+        const wM = Math.max(0.35, cmToMeters(item.widthCm || 60));
+        const dM = Math.max(0.35, cmToMeters(item.depthCm || 60));
+        const shadowPlane = new THREE.Mesh(contactGeo, contactShadowMat);
+        shadowPlane.position.set(0, 0.008, 0);
+        shadowPlane.scale.set(wM * 1.18, 1, dM * 1.18);
+        shadowPlane.rotation.y = -((item.rotationDeg || 0) * Math.PI) / 180;
+        shadowPlane.renderOrder = 1;
+        meshGroup.add(shadowPlane);
+      }
+
+      const isLightFixture =
+        idLower.includes('luminaria') ||
+        idLower.includes('lustre') ||
+        idLower.includes('abajur') ||
+        idLower.includes('lareira') ||
+        idLower.includes('led') ||
+        idLower.includes('arandela');
+
+      if (isLightFixture) {
+        meshGroup.traverse((child) => {
+          if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
+            let cloned = emissiveCloneMap.get(child.material);
+            if (!cloned) {
+              cloned = child.material.clone();
+              emissiveCloneMap.set(child.material, cloned);
+              emissiveMaterials.push(cloned);
+            }
+            child.material = cloned;
+          }
+        });
+      }
+
       floorGroup.add(meshGroup);
     }
   }
@@ -714,6 +815,8 @@ export function buildHouseGroup({
     floorElevationsM,
     floorHeightsM,
     stairZones,
+    waterTextures,
+    emissiveMaterials,
     sphere: adjustedSphere,
   };
 }

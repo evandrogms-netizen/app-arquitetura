@@ -1,21 +1,30 @@
 import * as THREE from 'three';
 import type { FloorplanProject, Point, RoofConfig } from '../../types/floorplan';
-import { getProceduralTexture } from './proceduralTextures';
+import { getRepeatedProceduralTexture } from './proceduralTextures';
 import { cmToMeters, computeRoofFootprint, toWorld3D } from './sceneMath';
 
-function makeRoofMaterial(colorHex: string, style: RoofConfig['style']): THREE.MeshStandardMaterial {
+function makeRoofMaterial(
+  colorHex: string,
+  style: RoofConfig['style'],
+  widthM: number,
+  depthM: number,
+): THREE.MeshStandardMaterial {
+  const repX = Math.max(1.5, widthM / 2.6);
+  const repY = Math.max(1.5, depthM / 2.2);
   const map =
     style === 'telhado-verde'
-      ? getProceduralTexture('grass')
-      : style === 'metalico' || style === 'laje-plana'
-        ? null
-        : getProceduralTexture('roof');
+      ? getRepeatedProceduralTexture('grass', repX, repY)
+      : style === 'metalico'
+        ? getRepeatedProceduralTexture('metalRoof', repX * 1.2, repY)
+        : style === 'laje-plana'
+          ? getRepeatedProceduralTexture('stone', repX, repY)
+          : getRepeatedProceduralTexture('roof', repX, repY);
 
   return new THREE.MeshStandardMaterial({
     color: style === 'telhado-verde' ? '#4E8253' : colorHex,
     map,
-    roughness: style === 'metalico' ? 0.36 : style === 'telhado-verde' ? 0.92 : 0.78,
-    metalness: style === 'metalico' ? 0.44 : 0.04,
+    roughness: style === 'metalico' ? 0.34 : style === 'telhado-verde' ? 0.92 : 0.78,
+    metalness: style === 'metalico' ? 0.46 : 0.04,
     side: THREE.DoubleSide,
   });
 }
@@ -295,7 +304,7 @@ export function buildRoofMesh(
   const group = new THREE.Group();
   group.position.set(pos.x, baseY, pos.z);
 
-  const roofMat = makeRoofMaterial(roof.color, roof.style);
+  const roofMat = makeRoofMaterial(roof.color, roof.style, w, d);
   const ceilingMat = makeCeilingMaterial();
 
   // Forro/laje inferior contínua fechando todo o teto interno dos cômodos

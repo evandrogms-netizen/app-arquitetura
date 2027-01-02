@@ -5,6 +5,7 @@ import {
   Eye,
   Feather,
   MapPin,
+  Shirt,
   User,
   Zap,
 } from 'lucide-react';
@@ -16,7 +17,14 @@ import {
 } from '../../types/floorplan';
 import { getFloorplanBounds, polygonCentroid } from '../canvas/geometry';
 import { toWorld3D } from './sceneMath';
-import { applyJoystickCurve } from './walkPhysics';
+import {
+  applyJoystickCurve,
+  AVATAR_CAP_PRESETS,
+  AVATAR_HAIR_PRESETS,
+  AVATAR_SHIRT_PRESETS,
+  DEFAULT_AVATAR_COLORS,
+  type AvatarColors,
+} from './walkPhysics';
 
 export interface PlayerPose2D {
   x: number;
@@ -34,6 +42,8 @@ interface WalkHudProps {
   running: boolean;
   flying: boolean;
   isDark: boolean;
+  avatarColors?: AvatarColors;
+  onChangeAvatarColors?: (next: AvatarColors) => void;
   onToggleCamera: () => void;
   onToggleRun: () => void;
   onToggleFly: () => void;
@@ -57,6 +67,8 @@ export function WalkHud({
   running,
   flying,
   isDark,
+  avatarColors = DEFAULT_AVATAR_COLORS,
+  onChangeAvatarColors,
   onToggleCamera,
   onToggleRun,
   onToggleFly,
@@ -69,6 +81,7 @@ export function WalkHud({
 }: WalkHudProps) {
   const [joyActive, setJoyActive] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [styleOpen, setStyleOpen] = useState(false);
 
   const joyPointerId = useRef<number | null>(null);
   const joyOrigin = useRef({ x: 0, y: 0 });
@@ -566,7 +579,138 @@ export function WalkHud({
           right: 'max(0.75rem, env(safe-area-inset-right, 0px))',
         }}
       >
+        {styleOpen && onChangeAvatarColors && (
+          <div
+            role="dialog"
+            aria-label="Visual do arquiteto"
+            className="card-papel flex w-[250px] max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-2xl border p-3 shadow-xl backdrop-blur-md"
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 96%, transparent)',
+              borderColor: 'var(--borda-forte)',
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold" style={{ color: 'var(--texto)' }}>
+                Visual do arquiteto
+              </span>
+              <button
+                type="button"
+                onClick={() => setStyleOpen(false)}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-xs font-bold transition active:scale-95"
+                style={{ color: 'var(--primaria)' }}
+              >
+                Pronto
+              </button>
+            </div>
+
+            <div>
+              <p className="mb-1 text-[11px] font-bold" style={{ color: 'var(--texto-suave)' }}>
+                Camisa
+              </p>
+              <div className="grid grid-cols-6 gap-1">
+                {AVATAR_SHIRT_PRESETS.map((swatch) => {
+                  const selected = avatarColors.shirt.toLowerCase() === swatch.hex.toLowerCase();
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      onClick={() => onChangeAvatarColors({ ...avatarColors, shirt: swatch.hex })}
+                      aria-label={`Camisa ${swatch.label}`}
+                      aria-pressed={selected}
+                      className="flex h-11 w-full items-center justify-center rounded-xl transition active:scale-95"
+                      style={{
+                        backgroundColor: swatch.hex,
+                        border: selected
+                          ? '3px solid var(--texto)'
+                          : '1px solid rgba(0,0,0,0.18)',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-1 text-[11px] font-bold" style={{ color: 'var(--texto-suave)' }}>
+                Boné
+              </p>
+              <div className="grid grid-cols-6 gap-1">
+                {AVATAR_CAP_PRESETS.map((swatch) => {
+                  const selected = avatarColors.cap.toLowerCase() === swatch.hex.toLowerCase();
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      onClick={() => onChangeAvatarColors({ ...avatarColors, cap: swatch.hex })}
+                      aria-label={`Boné ${swatch.label}`}
+                      aria-pressed={selected}
+                      className="flex h-11 w-full items-center justify-center rounded-xl transition active:scale-95"
+                      style={{
+                        backgroundColor: swatch.hex,
+                        border: selected
+                          ? '3px solid var(--texto)'
+                          : '1px solid rgba(0,0,0,0.18)',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-1 text-[11px] font-bold" style={{ color: 'var(--texto-suave)' }}>
+                Cabelo
+              </p>
+              <div className="grid grid-cols-6 gap-1">
+                {AVATAR_HAIR_PRESETS.map((swatch) => {
+                  const selected = avatarColors.hair.toLowerCase() === swatch.hex.toLowerCase();
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      onClick={() => onChangeAvatarColors({ ...avatarColors, hair: swatch.hex })}
+                      aria-label={`Cabelo ${swatch.label}`}
+                      aria-pressed={selected}
+                      className="flex h-11 w-full items-center justify-center rounded-xl transition active:scale-95"
+                      style={{
+                        backgroundColor: swatch.hex,
+                        border: selected
+                          ? '3px solid var(--texto)'
+                          : '1px solid rgba(0,0,0,0.18)',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center gap-1.5">
+          {onChangeAvatarColors && (
+            <button
+              id="botao-visual-arquiteto-3d"
+              type="button"
+              onClick={() => {
+                setMapOpen(false);
+                setStyleOpen((v) => !v);
+              }}
+              aria-pressed={styleOpen}
+              aria-label="Visual do arquiteto"
+              title="Visual do arquiteto"
+              className="flex h-11 w-11 items-center justify-center rounded-2xl border shadow-md backdrop-blur-md transition active:scale-95"
+              style={{
+                backgroundColor: styleOpen
+                  ? 'var(--primaria)'
+                  : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                borderColor: styleOpen ? 'var(--primaria)' : 'var(--borda-forte)',
+                color: styleOpen ? 'var(--primaria-texto)' : 'var(--texto)',
+              }}
+            >
+              <Shirt className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </button>
+          )}
+
           <button
             id="botao-voar-3d"
             type="button"

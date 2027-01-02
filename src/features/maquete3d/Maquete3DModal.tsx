@@ -56,15 +56,18 @@ import {
   findMatchingStairZone,
   frameEase,
   HEAD_HEIGHT_M,
+  loadAvatarColors,
   MAX_CAM_DIST,
   MAX_PITCH_RAD,
   MIN_CAM_DIST,
   MIN_PITCH_RAD,
   resolveSafeFloorPosition,
+  saveAvatarColors,
   shouldOpenInteractiveDoor,
   shouldUnlockStairZone,
   smoothCameraLook,
   stepWalkPhysics,
+  type AvatarColors,
   type AvatarController,
   type SolidSegment2D,
   type StairLockState,
@@ -76,6 +79,46 @@ import {
 import { WalkHud, type PlayerPose2D } from './WalkHud';
 
 CameraControls.install({ THREE });
+
+function updateSkyDomeGradient(
+  geo: THREE.SphereGeometry,
+  topHex: string,
+  horizonHex: string,
+  bottomHex: string,
+): void {
+  const pos = geo.getAttribute('position');
+  let col = geo.getAttribute('color') as THREE.BufferAttribute | undefined;
+  if (!col) {
+    col = new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3);
+    geo.setAttribute('color', col);
+  }
+  const top = new THREE.Color(topHex);
+  const horizon = new THREE.Color(horizonHex);
+  const bottom = new THREE.Color(bottomHex);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const ny = pos.getY(i) / 120; // -1..1
+    if (ny >= 0) {
+      const t = Math.pow(Math.min(1, ny), 0.65);
+      tmp.copy(horizon).lerp(top, t);
+    } else {
+      const t = Math.min(1, -ny * 1.6);
+      tmp.copy(horizon).lerp(bottom, t);
+    }
+    col.setXYZ(i, tmp.r, tmp.g, tmp.b);
+  }
+  col.needsUpdate = true;
+}
+
+function applyEmissiveGlow(
+  materials: readonly THREE.MeshStandardMaterial[],
+  isNight: boolean,
+): void {
+  for (const mat of materials) {
+    mat.emissive.set(isNight ? '#FFB866' : '#000000');
+    mat.emissiveIntensity = isNight ? 0.78 : 0;
+  }
+}
 
 interface Maquete3DModalProps {
   project: FloorplanProject;
@@ -129,6 +172,10 @@ export default function Maquete3DModal({
   const floorElevationsMRef = useRef<Record<number, number>>({ 1: 0 });
   const floorHeightsMRef = useRef<Record<number, number>>({ 1: cmToMeters(project.heightCm || 280) });
   const stairZonesRef = useRef<StairZone3D[]>([]);
+  const waterTexturesRef = useRef<THREE.CanvasTexture[]>([]);
+  const emissiveMaterialsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+  const skyDomeGeoRef = useRef<THREE.SphereGeometry | null>(null);
+  const starsRef = useRef<THREE.Points | null>(null);
   const currentWalkFloorRef = useRef<FloorLevelNumber>(1);
   const stairTransitionRef = useRef<StairTransitionState | null>(null);
   const stairLockedRef = useRef<StairLockState | null>(null);
@@ -181,10 +228,23 @@ export default function Maquete3DModal({
   const [sunHour, setSunHour] = useState(10);
   const [sunPlaying, setSunPlaying] = useState(false);
   const [timePreset, setTimePreset] = useState<'manha' | 'tarde' | 'noite'>('manha');
+  const timePresetRef = useRef(timePreset);
+  useEffect(() => {
+    timePresetRef.current = timePreset;
+  }, [timePreset]);
   const [isLandscape, setIsLandscape] = useState(
     () => typeof window !== 'undefined' && window.innerWidth > window.innerHeight,
   );
   const [currentWalkFloor, setCurrentWalkFloor] = useState<FloorLevelNumber>(1);
+  const [avatarColors, setAvatarColors] = useState<AvatarColors>(() => loadAvatarColors());
+  const avatarColorsRef = useRef<AvatarColors>(avatarColors);
+  const handleChangeAvatarColors = useCallback((next: AvatarColors) => {
+    avatarColorsRef.current = next;
+    setAvatarColors(next);
+    saveAvatarColors(next);
+    avatarRef.current?.setColors(next);
+    needsRenderRef.current = true;
+  }, []);
 
   const [firstPerson, setFirstPerson] = useState(false);
   const [running, setRunning] = useState(false);
@@ -404,6 +464,54 @@ export default function Maquete3DModal({
     scene.add(interior);
     interiorLightRef.current = interior;
 
+    // Domo de céu em gradiente leve (vertex colors, zero iluminação necessária)
+    const skyDomeGeo = new THREE.SphereGeometry(120, 24, 16);
+    updateSkyDomeGradient(
+      skyDomeGeo,
+      isDark ? '#1A3B5C' : '#7DB4E8',
+      isDark ? '#13293D' : '#E8EEF2',
+      isDark ? '#0D1E2E' : '#D6CFC0',
+    );
+    const skyDomeMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+    scene.add(skyDome);
+    skyDomeGeoRef.current = skyDomeGeo;
+
+    // ~180 estrelas leves visíveis apenas no modo Noite
+    const starCount = 180;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      // Distribuição determinística no hemisfério superior
+      const u = ((i * 73 + 19) % 1000) / 1000;
+      const v = ((i * 197 + 41) % 1000) / 1000;
+      const theta = u * Math.PI * 2;
+      const phi = Math.acos(0.12 + v * 0.88);
+      const r = 108;
+      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = r * Math.cos(phi);
+      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starsGeo = new THREE.BufferGeometry();
+    starsGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const starsMat = new THREE.PointsMaterial({
+      color: '#F4F7FC',
+      size: 1.5,
+      sizeAttenuation: false,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      fog: false,
+    });
+    const stars = new THREE.Points(starsGeo, starsMat);
+    stars.visible = false;
+    scene.add(stars);
+    starsRef.current = stars;
+
     // Chão amplo suave ao redor da maquete (elimina vazio ao olhar pela janela no Passear)
     const groundGeo = new THREE.CircleGeometry(68, 48);
     const groundMat = new THREE.MeshStandardMaterial({
@@ -422,7 +530,7 @@ export default function Maquete3DModal({
     sceneGroupRef.current = rootGroup;
 
     // Bonequinho arquiteto low-poly (visível apenas em 3ª pessoa no modo Passear)
-    const avatar = createAvatarMesh();
+    const avatar = createAvatarMesh(avatarColorsRef.current);
     avatar.group.visible = false;
     scene.add(avatar.group);
     avatarRef.current = avatar;
@@ -629,6 +737,16 @@ export default function Maquete3DModal({
         }
       }
 
+      // Anima cáusticas da piscina somente se existir piscina na cena e movimento reduzido estiver desligado
+      if (waterTexturesRef.current.length > 0 && !reducedMotionRef.current) {
+        const ox = (elapsed * 0.045) % 1;
+        const oy = (elapsed * 0.032) % 1;
+        for (const tex of waterTexturesRef.current) {
+          tex.offset.set(ox, oy);
+        }
+        shouldRender = true;
+      }
+
       if (shouldRender) {
         needsRenderRef.current = false;
         renderer.render(scene, camera);
@@ -658,6 +776,10 @@ export default function Maquete3DModal({
       controls.dispose();
       disposeObjectTree(rootGroup);
       disposeObjectTree(avatar.group);
+      skyDomeGeo.dispose();
+      skyDomeMat.dispose();
+      starsGeo.dispose();
+      starsMat.dispose();
       groundGeo.dispose();
       groundMat.dispose();
       envRT.dispose();
@@ -672,6 +794,10 @@ export default function Maquete3DModal({
       fillLightRef.current = null;
       interiorLightRef.current = null;
       groundMatRef.current = null;
+      skyDomeGeoRef.current = null;
+      starsRef.current = null;
+      waterTexturesRef.current = [];
+      emissiveMaterialsRef.current = [];
       sceneGroupRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
@@ -718,6 +844,14 @@ export default function Maquete3DModal({
     floorElevationsMRef.current = built.floorElevationsM;
     floorHeightsMRef.current = built.floorHeightsM;
     stairZonesRef.current = built.stairZones;
+    waterTexturesRef.current = built.waterTextures;
+    emissiveMaterialsRef.current = built.emissiveMaterials;
+
+    const isNightNow = timePresetRef.current === 'noite';
+    for (const mat of built.emissiveMaterials) {
+      mat.emissive.set(isNightNow ? '#FFB866' : '#000000');
+      mat.emissiveIntensity = isNightNow ? 0.78 : 0;
+    }
 
     const sun = sunLightRef.current;
     if (sun) {
@@ -745,7 +879,7 @@ export default function Maquete3DModal({
     activeFloor,
   ]);
 
-  // Atualiza tema, posição do Sol, preenchimento, luzes internas (Dia/Noite), cor do céu e névoa
+  // Atualiza tema, posição do Sol, preenchimento, luzes internas (Dia/Noite), domo de céu, estrelas e névoa
   useEffect(() => {
     const sun = sunLightRef.current;
     const scene = sceneRef.current;
@@ -802,10 +936,30 @@ export default function Maquete3DModal({
     }
 
     const skyHex = isNight
-      ? '#0D1B2A'
+      ? '#102235'
       : isDark
         ? state.skyColorEscuro
         : state.skyColorPapel;
+    const skyTopHex = isNight
+      ? '#050C16'
+      : timePreset === 'tarde'
+        ? isDark
+          ? '#263854'
+          : '#5C7DA6'
+        : isDark
+          ? '#1A3B5C'
+          : '#5E9EDB';
+    const skyBottomHex = isNight ? '#0A1624' : isDark ? '#0D1E2E' : '#CFC7B8';
+
+    if (skyDomeGeoRef.current) {
+      updateSkyDomeGradient(skyDomeGeoRef.current, skyTopHex, skyHex, skyBottomHex);
+    }
+    if (starsRef.current) {
+      starsRef.current.visible = isNight;
+    }
+
+    applyEmissiveGlow(emissiveMaterialsRef.current, isNight);
+
     if (scene.background instanceof THREE.Color) {
       scene.background.set(skyHex);
     } else {
@@ -1333,6 +1487,8 @@ export default function Maquete3DModal({
           running={running}
           flying={flying}
           isDark={isDark}
+          avatarColors={avatarColors}
+          onChangeAvatarColors={handleChangeAvatarColors}
           onToggleCamera={handleToggleCamera}
           onToggleRun={handleToggleRun}
           onToggleFly={handleToggleFly}

@@ -392,7 +392,9 @@ export function AbaCriar() {
               id="botao-abrir-3d"
               type="button"
               onClick={() => {
-                if (walls.length === 0) {
+                const hasAnyWalls =
+                  walls.length > 0 || floors.some((f) => f.walls.length > 0);
+                if (!hasAnyWalls) {
                   showToast('Crie um cômodo primeiro para ver em 3D!', 2800);
                 } else {
                   setOpen3D(true);
