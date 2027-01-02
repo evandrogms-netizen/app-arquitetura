@@ -8,7 +8,12 @@ import {
   User,
   Zap,
 } from 'lucide-react';
-import type { FloorplanProject, Point } from '../../types/floorplan';
+import {
+  getProjectFloors,
+  type FloorLevelNumber,
+  type FloorplanProject,
+  type Point,
+} from '../../types/floorplan';
 import { getFloorplanBounds, polygonCentroid } from '../canvas/geometry';
 import { toWorld3D } from './sceneMath';
 
@@ -22,6 +27,8 @@ interface WalkHudProps {
   project: FloorplanProject;
   centerCm: Point;
   playerPose: PlayerPose2D;
+  currentFloor?: FloorLevelNumber;
+  onSelectFloor?: (level: FloorLevelNumber) => void;
   firstPerson: boolean;
   running: boolean;
   flying: boolean;
@@ -34,7 +41,7 @@ interface WalkHudProps {
   onMoveInput: (moveX: number, moveForward: number) => void;
   onLookDelta: (deltaYawRad: number, deltaPitchRad: number) => void;
   onPinchZoom: (deltaDistM: number) => void;
-  onTeleport: (target: { x: number; z: number }) => void;
+  onTeleport: (target: { x: number; z: number }, floorLevel?: FloorLevelNumber) => void;
 }
 
 const JOY_RADIUS = 44;
@@ -43,6 +50,8 @@ export function WalkHud({
   project,
   centerCm,
   playerPose,
+  currentFloor = 1,
+  onSelectFloor,
   firstPerson,
   running,
   flying,
@@ -179,9 +188,15 @@ export function WalkHud({
     };
   }, []);
 
+  const allFloors = useMemo(() => getProjectFloors(project), [project]);
+  const activeFloorData = useMemo(
+    () => allFloors.find((f) => f.level === currentFloor) ?? allFloors[0],
+    [allFloors, currentFloor],
+  );
+
   // Limites do mini-mapa SVG em centímetros
   const miniMap = useMemo(() => {
-    const b = getFloorplanBounds(project.walls);
+    const b = getFloorplanBounds(activeFloorData.walls);
     if (!Number.isFinite(b.minX)) {
       return { minX: -400, minY: -400, width: 800, height: 800 };
     }
@@ -192,7 +207,7 @@ export function WalkHud({
       width: Math.max(400, b.maxX - b.minX + pad * 2),
       height: Math.max(400, b.maxY - b.minY + pad * 2),
     };
-  }, [project.walls]);
+  }, [activeFloorData.walls]);
 
   const strokeW = Math.max(10, Math.max(miniMap.width, miniMap.height) * 0.02);
   const dotR = Math.max(24, Math.max(miniMap.width, miniMap.height) * 0.045);
@@ -201,14 +216,14 @@ export function WalkHud({
   const staticMiniMapLayer = useMemo(
     () => (
       <>
-        {project.rooms.map((r) => (
+        {activeFloorData.rooms.map((r) => (
           <polygon
             key={r.id}
             points={r.polygon.map((p) => `${p.x},${p.y}`).join(' ')}
             fill={isDark ? 'rgba(104, 176, 216, 0.16)' : 'rgba(29, 78, 107, 0.1)'}
           />
         ))}
-        {project.walls.map((w) => (
+        {activeFloorData.walls.map((w) => (
           <line
             key={w.id}
             x1={w.start.x}
@@ -222,7 +237,7 @@ export function WalkHud({
         ))}
       </>
     ),
-    [isDark, project.rooms, project.walls, strokeW],
+    [activeFloorData.rooms, activeFloorData.walls, isDark, strokeW],
   );
 
   const playerCmX = centerCm.x + playerPose.x * 100;
@@ -447,35 +462,101 @@ export function WalkHud({
           </svg>
         </button>
 
-        {mapOpen && project.rooms.length > 0 && (
+        {allFloors.length > 1 && !mapOpen && (
           <div
-            className="card-papel flex max-h-[42dvh] max-w-[200px] flex-col gap-1 overflow-y-auto rounded-2xl p-2 shadow-lg"
+            className="flex items-center gap-1 rounded-2xl border p-1 shadow-md backdrop-blur-md"
+            style={{
+              backgroundColor: isDark
+                ? 'rgba(19, 41, 61, 0.86)'
+                : 'rgba(247, 244, 237, 0.9)',
+              borderColor: 'var(--borda-forte)',
+            }}
+            role="group"
+            aria-label="Trocar de andar rapidamente"
+          >
+            {allFloors.map((f) => {
+              const selected = f.level === currentFloor;
+              return (
+                <button
+                  key={`quick-floor-${f.level}`}
+                  type="button"
+                  onClick={() => {
+                    onSelectFloor?.(f.level);
+                    onTeleport({ x: playerPose.x, z: playerPose.z }, f.level);
+                  }}
+                  aria-pressed={selected}
+                  aria-label={`Ir para o ${f.level}º andar`}
+                  className="numero-medida inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl px-1.5 text-[11px] font-bold transition active:scale-95"
+                  style={{
+                    backgroundColor: selected ? 'var(--primaria)' : 'transparent',
+                    color: selected ? '#FFFFFF' : 'var(--texto-suave)',
+                  }}
+                >
+                  {f.level}º
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {mapOpen && (activeFloorData.rooms.length > 0 || allFloors.length > 1) && (
+          <div
+            className="card-papel flex max-h-[46dvh] max-w-[220px] flex-col gap-1.5 overflow-y-auto rounded-2xl p-2 shadow-lg"
             style={{
               backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 95%, transparent)',
             }}
           >
-            <p className="px-1.5 text-[10px] font-bold" style={{ color: 'var(--texto-suave)' }}>
-              Ir direto para:
-            </p>
-            {project.rooms.map((room) => (
-              <button
-                key={room.id}
-                type="button"
-                onClick={() => {
-                  const c = polygonCentroid(room.polygon);
-                  onTeleport(toWorld3D(c, centerCm));
-                  setMapOpen(false);
-                }}
-                className="flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-xs font-bold transition active:scale-95"
-                style={{
-                  backgroundColor: 'var(--bg-app)',
-                  color: 'var(--texto)',
-                }}
-              >
-                <MapPin className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--terracota)' }} aria-hidden="true" />
-                <span className="truncate">{room.name}</span>
-              </button>
-            ))}
+            {allFloors.length > 1 && (
+              <div className="flex items-center gap-1 pb-1" role="group" aria-label="Escolher andar">
+                {allFloors.map((f) => {
+                  const selected = f.level === currentFloor;
+                  return (
+                    <button
+                      key={f.level}
+                      type="button"
+                      onClick={() => {
+                        onSelectFloor?.(f.level);
+                        onTeleport({ x: playerPose.x, z: playerPose.z }, f.level);
+                      }}
+                      className="numero-medida inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl px-1.5 text-[11px] font-bold transition active:scale-95"
+                      style={{
+                        backgroundColor: selected ? 'var(--primaria)' : 'var(--bg-app)',
+                        color: selected ? '#FFFFFF' : 'var(--texto-suave)',
+                      }}
+                    >
+                      {f.level}º
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {activeFloorData.rooms.length > 0 && (
+              <>
+                <p className="px-1.5 text-[10px] font-bold" style={{ color: 'var(--texto-suave)' }}>
+                  Ir direto para ({currentFloor}º andar):
+                </p>
+                {activeFloorData.rooms.map((room) => (
+                  <button
+                    key={room.id}
+                    type="button"
+                    onClick={() => {
+                      const c = polygonCentroid(room.polygon);
+                      onTeleport(toWorld3D(c, centerCm), currentFloor);
+                      setMapOpen(false);
+                    }}
+                    className="flex min-h-[44px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-xs font-bold transition active:scale-95"
+                    style={{
+                      backgroundColor: 'var(--bg-app)',
+                      color: 'var(--texto)',
+                    }}
+                  >
+                    <MapPin className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--terracota)' }} aria-hidden="true" />
+                    <span className="truncate">{room.name}</span>
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -594,16 +675,6 @@ export function WalkHud({
         </div>
       </div>
 
-      {/* Dica curtinha e discreta (oculta em paisagem muito baixa) */}
-      <div
-        className="pointer-events-none fixed bottom-20 left-1/2 z-10 hidden -translate-x-1/2 rounded-full px-3 py-1 text-[10px] font-semibold opacity-80 sm:block"
-        style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 80%, transparent)',
-          color: 'var(--texto-suave)',
-        }}
-      >
-        Esquerda: andar · Direita: olhar 360° · Pinça: aproximar
-      </div>
     </div>
   );
 }

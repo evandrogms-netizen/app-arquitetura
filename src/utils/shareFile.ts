@@ -60,6 +60,68 @@ export async function shareNativeBase64File(
   return true;
 }
 
+export type NativeSaveOutcome =
+  | 'saved-gallery'
+  | 'saved-documents'
+  | 'shared'
+  | 'downloaded';
+
+/**
+ * Salva um arquivo diretamente no armazenamento do celular Android (Capacitor):
+ * - 'gallery' → Pictures/TraçoLab (ExternalStorage, fallback Documents/TraçoLab, fallback Share)
+ * - 'documents' → Documents/TraçoLab (Documents, fallback Share)
+ * Na web, faz download normal pelo navegador.
+ */
+export async function saveBlobToDeviceFolder(
+  blob: Blob,
+  fileName: string,
+  target: 'gallery' | 'documents',
+  shareMeta: { title: string; text: string; dialogTitle: string },
+): Promise<NativeSaveOutcome> {
+  if (!Capacitor.isNativePlatform()) {
+    downloadBlob(blob, fileName);
+    return 'downloaded';
+  }
+
+  const base64Data = await blobToBase64(blob);
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+
+  if (target === 'gallery') {
+    const attempts: Array<{ dir: typeof Directory[keyof typeof Directory]; path: string }> = [
+      { dir: Directory.ExternalStorage, path: `Pictures/TraçoLab/${fileName}` },
+      { dir: Directory.Documents, path: `TraçoLab/${fileName}` },
+    ];
+    for (const attempt of attempts) {
+      try {
+        await Filesystem.writeFile({
+          path: attempt.path,
+          data: base64Data,
+          directory: attempt.dir,
+          recursive: true,
+        });
+        return 'saved-gallery';
+      } catch {
+        // Tenta próximo diretório ou fallback para Share.
+      }
+    }
+  } else {
+    try {
+      await Filesystem.writeFile({
+        path: `TraçoLab/${fileName}`,
+        data: base64Data,
+        directory: Directory.Documents,
+        recursive: true,
+      });
+      return 'saved-documents';
+    } catch {
+      // Fallback para Share abaixo.
+    }
+  }
+
+  await shareNativeBase64File({ base64Data, fileName, ...shareMeta });
+  return 'shared';
+}
+
 /**
  * Salva ou compartilha um Blob em qualquer plataforma (Web: download/Web Share; APK: Share nativo).
  */

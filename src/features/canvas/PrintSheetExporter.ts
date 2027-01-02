@@ -18,7 +18,11 @@ import {
   wallLength,
 } from './geometry';
 import { slugifyFileName } from '../../utils/text';
-import { saveOrShareBlob } from '../../utils/shareFile';
+import {
+  saveBlobToDeviceFolder,
+  saveOrShareBlob,
+  type NativeSaveOutcome,
+} from '../../utils/shareFile';
 
 export type SheetStyle = 'papel' | 'blueprint';
 
@@ -533,12 +537,12 @@ export async function downloadPrintSheetPng(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
-): Promise<'shared' | 'downloaded'> {
+): Promise<NativeSaveOutcome> {
   const canvas = renderPrintSheetCanvas(project, authorName, style);
   try {
     const blob = await canvasToPngBlob(canvas);
     const fileName = `tracolab-${slugifyFileName(project.nome)}.png`;
-    return await saveOrShareBlob(blob, fileName, {
+    return await saveBlobToDeviceFolder(blob, fileName, 'gallery', {
       title: `TraçoLab — ${project.nome}`,
       text: `Planta criada por ${authorName || 'Autor livre'} no TraçoLab`,
       dialogTitle: 'Salvar ou compartilhar imagem',
@@ -549,11 +553,11 @@ export async function downloadPrintSheetPng(
   }
 }
 
-export async function downloadPrintSheetPdf(
+export async function buildPrintSheetPdfBlob(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
-): Promise<'shared' | 'downloaded'> {
+): Promise<{ blob: Blob; fileName: string; mimeType: 'application/pdf' }> {
   const { jsPDF } = await import('jspdf');
   const canvas = renderPrintSheetCanvas(project, authorName, style);
   let imgData: string;
@@ -571,9 +575,20 @@ export async function downloadPrintSheetPdf(
   });
   // A4 paisagem: 297 × 210 mm
   pdf.addImage(imgData, 'PNG', 8, 8, 281, 187);
-  const blob = pdf.output('blob');
-  const fileName = `tracolab-${slugifyFileName(project.nome)}.pdf`;
-  return await saveOrShareBlob(blob, fileName, {
+  return {
+    blob: pdf.output('blob'),
+    fileName: `tracolab-${slugifyFileName(project.nome)}-${style}.pdf`,
+    mimeType: 'application/pdf',
+  };
+}
+
+export async function downloadPrintSheetPdf(
+  project: FloorplanProject,
+  authorName: string,
+  style: SheetStyle,
+): Promise<NativeSaveOutcome> {
+  const { blob, fileName } = await buildPrintSheetPdfBlob(project, authorName, style);
+  return await saveBlobToDeviceFolder(blob, fileName, 'documents', {
     title: `TraçoLab — ${project.nome} (A4)`,
     text: `Folha A4 pronta para imprimir de ${project.nome}`,
     dialogTitle: 'Salvar ou compartilhar folha A4',

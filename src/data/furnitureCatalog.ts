@@ -58,7 +58,11 @@ export type FurnitureShapeKind =
   | 'rug'
   | 'decor'
   | 'pergola'
-  | 'roof-detail';
+  | 'roof-detail'
+  | 'stair'
+  | 'elevator'
+  | 'railing'
+  | 'ceiling-item';
 
 export interface FurnitureCatalogItem {
   id: string;
@@ -157,6 +161,8 @@ const RAW_GROUPS: RawSubgroup[] = [
       ['cama-king', 'Cama king', 210, 195, 65, '#EFE6D8', 'bed-double', 'king'],
       ['cama-viuva', 'Cama de viúva', 190, 130, 56, '#D2DFEA', 'bed-double', 'compact'],
       ['beliche', 'Beliche', 195, 95, 165, '#C8A57B', 'bed-bunk', 'bunk'],
+      ['beliche-escrivaninha', 'Beliche com escrivaninha', 200, 100, 185, '#C29A6D', 'bed-bunk', 'bunk-desk'],
+      ['cama-escorregador', 'Cama com escorregador', 210, 145, 160, '#D95D39', 'bed-bunk', 'slide-bed'],
       ['treliche', 'Treliche', 195, 95, 175, '#B99368', 'bed-bunk', 'triple'],
       ['cama-gamer', 'Cama gamer', 200, 100, 65, '#4A6E8C', 'bed-single', 'gamer'],
       ['cama-infantil', 'Cama infantil', 155, 80, 52, '#E8C6B8', 'bed-single', 'kids'],
@@ -266,6 +272,8 @@ const RAW_GROUPS: RawSubgroup[] = [
       ['guitarra-amp', 'Guitarra com amp', 70, 55, 105, '#D97B5D', 'instrument', 'guitar'],
       ['mesa-sinuca', 'Mesa de sinuca', 220, 120, 80, '#3E7B5B', 'game-table', 'pool'],
       ['mesa-pebolim', 'Pebolim', 140, 85, 88, '#5D8AA8', 'game-table', 'foosball'],
+      ['fliperama', 'Fliperama', 75, 85, 178, '#D95D39', 'game-table', 'arcade'],
+      ['simulador-corrida', 'Simulador de corrida', 145, 78, 125, '#2E353B', 'game-table', 'sim-racing'],
       ['mesa-xadrez', 'Mesa de xadrez', 80, 80, 75, '#B8926A', 'small-table', 'chess'],
       ['aquario-grande', 'Aquário panorâmico', 140, 45, 130, '#69BFE0', 'pet', 'aquarium'],
     ],
@@ -427,6 +435,10 @@ const RAW_GROUPS: RawSubgroup[] = [
       ['guarda-sol', 'Guarda-sol', 220, 220, 225, '#D95D39', 'fountain', 'umbrella'],
       ['trampolim', 'Trampolim piscina', 180, 55, 65, '#ECEFF1', 'fountain', 'diving'],
       ['cascata-piscina', 'Cascata piscina', 55, 38, 125, '#B7C6CF', 'fountain', 'waterfall'],
+      ['escorregador-piscina', 'Escorregador de piscina', 210, 85, 155, '#5D8AA8', 'fountain', 'pool-slide'],
+      ['casa-arvore', 'Casa na árvore', 220, 220, 320, '#8F6A4A', 'tree', 'treehouse'],
+      ['quadra-basquete', 'Quadra de basquete', 720, 440, 15, '#D98C4A', 'sports', 'basketball'],
+      ['quadra-futebol', 'Quadra de futebol', 800, 480, 15, '#3E7B5B', 'sports', 'soccer'],
       ['ducha-externa', 'Ducha externa', 55, 55, 210, '#A5B4BF', 'fountain', 'shower'],
     ],
   },
@@ -699,6 +711,28 @@ const RAW_GROUPS: RawSubgroup[] = [
       ['antena-parabolica', 'Antena parabólica', 90, 90, 95, '#C8CFD6', 'roof-detail', 'dish'],
       ['teto-verde', 'Jardim no teto', 280, 180, 24, '#639B6D', 'roof-detail', 'greenroof'],
       ['alcapao-sotao', 'Alçapão / acesso', 95, 95, 15, '#D8BA92', 'roof-detail', 'skylight'],
+    ],
+  },
+  {
+    category: 'coberturas',
+    id: 't-escadas',
+    label: 'Escadas & Circulação',
+    items: [
+      ['escada-reta', 'Escada reta', 280, 95, 280, '#B88D63', 'stair', 'straight'],
+      ['escada-l', 'Escada em L', 220, 210, 280, '#A97E56', 'stair', 'l-shape'],
+      ['escada-caracol', 'Escada caracol', 145, 145, 280, '#4A5560', 'stair', 'spiral'],
+      ['elevador-residencial', 'Elevador residencial', 135, 140, 280, '#B7C6CF', 'elevator', 'home'],
+      ['guarda-corpo', 'Guarda-corpo / corrimão', 200, 14, 105, '#A8D8EA', 'railing', 'glass'],
+    ],
+  },
+  {
+    category: 'decoracao',
+    id: 'd-iluminacao',
+    label: 'Iluminação & Clima',
+    items: [
+      ['lustre-pendente', 'Lustre pendente', 70, 70, 95, '#E5C67E', 'ceiling-item', 'chandelier'],
+      ['ventilador-teto', 'Ventilador de teto', 115, 115, 42, '#EAE2D6', 'ceiling-item', 'fan'],
+      ['ar-condicionado-split', 'Ar-condicionado split', 92, 24, 30, '#F3F1EC', 'ceiling-item', 'ac-split'],
     ],
   },
 ];

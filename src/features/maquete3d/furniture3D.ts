@@ -637,6 +637,88 @@ export function buildFurnitureMesh(item: FurnitureItem): THREE.Group {
       break;
     }
 
+    case 'stair': {
+      const steps = 10;
+      if (cat?.variant === 'spiral') {
+        const r = Math.min(w, d) / 2;
+        group.add(cyl(0.08, 0.08, h, 10, getDarkMat(), 0, h / 2, 0));
+        for (let i = 0; i < steps; i++) {
+          const a = (i / steps) * Math.PI * 2;
+          const sy = ((i + 0.5) * h) / steps;
+          const step = box(r * 0.92, 0.05, r * 0.36, getMainMat(), 0, 0, 0);
+          const pivot = new THREE.Group();
+          pivot.position.set(0, sy, 0);
+          pivot.rotation.y = a;
+          step.position.set(r * 0.48, 0, 0);
+          pivot.add(step);
+          group.add(pivot);
+        }
+      } else if (cat?.variant === 'l-shape') {
+        const half = Math.floor(steps / 2);
+        const legW = Math.min(w * 0.45, 0.95);
+        for (let i = 0; i < half; i++) {
+          const sy = ((i + 0.5) * h) / steps;
+          const sx = -w / 2 + ((i + 0.5) * (w - legW)) / half;
+          group.add(box((w - legW) / half, h / steps, legW, getMainMat(), sx, sy / 2, -d / 2 + legW / 2));
+        }
+        for (let i = 0; i < steps - half; i++) {
+          const idx = half + i;
+          const sy = ((idx + 0.5) * h) / steps;
+          const sz = -d / 2 + legW + ((i + 0.5) * (d - legW)) / (steps - half);
+          group.add(box(legW, h / steps, (d - legW) / (steps - half), getMainMat(), w / 2 - legW / 2, sy / 2, sz));
+        }
+      } else {
+        for (let i = 0; i < steps; i++) {
+          const stepH = ((i + 1) * h) / steps;
+          const stepW = w / steps;
+          const sx = -w / 2 + (i + 0.5) * stepW;
+          group.add(box(stepW + 0.01, stepH, d, getMainMat(), sx, stepH / 2, 0));
+        }
+        // Corrimão lateral leve
+        group.add(box(w, 0.05, 0.05, getDarkMat(), 0, h * 0.55 + 0.45, d / 2 - 0.04));
+      }
+      break;
+    }
+
+    case 'elevator': {
+      // Cabine metálica com porta de vidro
+      group.add(box(w, h, 0.08, getMainMat(), 0, h / 2, -d / 2 + 0.04));
+      group.add(box(0.08, h, d, getMainMat(), -w / 2 + 0.04, h / 2, 0));
+      group.add(box(0.08, h, d, getMainMat(), w / 2 - 0.04, h / 2, 0));
+      group.add(box(w, 0.1, d, getDarkMat(), 0, h - 0.05, 0));
+      group.add(box(w * 0.72, h * 0.84, 0.04, getGlassMat(), 0, h * 0.42, d / 2 - 0.02));
+      break;
+    }
+
+    case 'railing': {
+      // Painel de vidro com postes e corrimão
+      group.add(box(w, h * 0.82, Math.max(0.03, d * 0.3), getGlassMat(), 0, h * 0.48, 0));
+      group.add(box(w, 0.05, Math.max(0.06, d * 0.7), getDarkMat(), 0, h - 0.025, 0));
+      group.add(box(0.05, h, 0.05, getDarkMat(), -w / 2 + 0.04, h / 2, 0));
+      group.add(box(0.05, h, 0.05, getDarkMat(), 0, h / 2, 0));
+      group.add(box(0.05, h, 0.05, getDarkMat(), w / 2 - 0.04, h / 2, 0));
+      break;
+    }
+
+    case 'ceiling-item': {
+      const mountY = Math.max(2.1, 2.55);
+      if (cat?.variant === 'fan') {
+        group.add(cyl(0.05, 0.05, 0.25, 8, getDarkMat(), 0, mountY, 0));
+        group.add(cyl(0.14, 0.14, 0.1, 12, getMainMat(), 0, mountY - 0.14, 0));
+        group.add(box(w * 0.92, 0.02, 0.14, getWhiteMat(), 0, mountY - 0.14, 0));
+        group.add(box(0.14, 0.02, d * 0.92, getWhiteMat(), 0, mountY - 0.14, 0));
+      } else if (cat?.variant === 'chandelier') {
+        group.add(cyl(0.02, 0.02, 0.45, 8, getDarkMat(), 0, mountY, 0));
+        group.add(cyl(w * 0.36, w * 0.24, 0.22, 12, getMainMat(), 0, mountY - 0.26, 0));
+        group.add(cyl(w * 0.16, w * 0.16, 0.14, 10, getWhiteMat(), 0, mountY - 0.3, 0));
+      } else {
+        // Ar-condicionado split no alto da parede
+        group.add(box(w, h, d, getWhiteMat(), 0, 2.15, 0));
+        group.add(box(w * 0.88, 0.04, 0.04, getDarkMat(), 0, 2.04, d / 2 - 0.02));
+      }
+      break;
+    }
+
     default: {
       group.add(box(w, h, d, getMainMat(), 0, h / 2, 0));
       break;

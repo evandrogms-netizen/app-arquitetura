@@ -20,6 +20,8 @@ export function FurniturePreviewSvg({ item }: Props) {
     item.shape === 'pool-round' ||
     (item.shape === 'game-table' && item.variant === 'trampoline') ||
     (item.shape === 'rug' && item.variant === 'round') ||
+    (item.shape === 'stair' && item.variant === 'spiral') ||
+    (item.shape === 'ceiling-item' && (item.variant === 'fan' || item.variant === 'chandelier')) ||
     (item.shape === 'fountain' && (item.variant === 'umbrella' || item.variant === 'fountain')) ||
     (item.shape === 'roof-detail' && (item.variant === 'tank' || item.variant === 'dish'));
 

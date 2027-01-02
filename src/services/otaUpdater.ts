@@ -4,6 +4,9 @@ import type { BundleInfo } from '@capgo/capacitor-updater';
 export const OTA_VERSION_URL =
   'https://evandrogms-netizen.github.io/app-arquitetura/version.json';
 
+export const APK_DOWNLOAD_URL =
+  'https://github.com/evandrogms-netizen/app-arquitetura/releases/latest/download/TracoLab.apk';
+
 export interface RemoteAppVersion {
   version: string;
   url: string;
@@ -16,6 +19,15 @@ export interface ReadyAppUpdate {
   notes?: string;
   bundle: BundleInfo;
 }
+
+export type OtaCheckPhase = 'checking' | 'downloading';
+
+export type OtaCheckResult =
+  | { status: 'ready'; update: ReadyAppUpdate }
+  | { status: 'up-to-date'; version: string }
+  | { status: 'new-apk-available'; version: string; notes?: string }
+  | { status: 'offline'; message: string }
+  | { status: 'error'; message: string };
 
 function parseSemver(version: string): [number, number, number] | null {
   if (typeof version !== 'string') return null;
@@ -71,15 +83,25 @@ export async function notifyNativeAppReady(): Promise<void> {
   }
 }
 
-/**
- * Procura por novidades no GitHub Pages gratuito e baixa em segundo plano no APK.
- * Nunca trava o app nem gera erro se estiver sem internet ou no navegador.
- */
 const OTA_FETCH_TIMEOUT_MS = 10_000;
 
-export async function checkForAppUpdate(): Promise<ReadyAppUpdate | null> {
-  if (!Capacitor.isNativePlatform()) return null;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+/**
+ * Verifica atualizações com retorno detalhado para feedback visual na tela.
+ * No Android/iOS nativo, baixa o bundle e já agenda via CapacitorUpdater.next()
+ * para aplicar na próxima abertura mesmo se o usuário não tocar no aviso.
+ */
+export async function checkForAppUpdateDetailed(
+  onPhase?: (phase: OtaCheckPhase) => void,
+): Promise<OtaCheckResult> {
+  const currentVersion = getCurrentAppVersion();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      status: 'offline',
+      message: 'Sem internet agora. Conecte ao Wi-Fi para procurar novidades.',
+    };
+  }
+
+  onPhase?.('checking');
 
   const controller =
     typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -92,14 +114,31 @@ export async function checkForAppUpdate(): Promise<ReadyAppUpdate | null> {
       cache: 'no-store',
       ...(controller ? { signal: controller.signal } : {}),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      return {
+        status: 'error',
+        message: 'Não deu para verificar novidades agora. Tente em instantes.',
+      };
+    }
 
     const remote = (await res.json()) as RemoteAppVersion;
-    if (!remote?.version || !remote?.url) return null;
+    if (!remote?.version || !remote?.url) {
+      return { status: 'up-to-date', version: currentVersion };
+    }
 
-    const currentVersion = getCurrentAppVersion();
-    if (!isNewerVersion(currentVersion, remote.version)) return null;
+    if (!isNewerVersion(currentVersion, remote.version)) {
+      return { status: 'up-to-date', version: currentVersion };
+    }
 
+    if (!Capacitor.isNativePlatform()) {
+      return {
+        status: 'new-apk-available',
+        version: remote.version,
+        notes: remote.notes,
+      };
+    }
+
+    onPhase?.('downloading');
     const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
     const listed = await CapacitorUpdater.list().catch(() => ({
       bundles: [] as BundleInfo[],
@@ -117,18 +156,37 @@ export async function checkForAppUpdate(): Promise<ReadyAppUpdate | null> {
         version: remote.version,
       }));
 
+    // Agenda automaticamente para aplicar na próxima abertura mesmo sem toque.
+    await CapacitorUpdater.next({ id: bundle.id }).catch(() => {});
+
     return {
-      version: remote.version,
-      notes: remote.notes,
-      bundle,
+      status: 'ready',
+      update: {
+        version: remote.version,
+        notes: remote.notes,
+        bundle,
+      },
     };
   } catch {
-    return null;
+    return {
+      status: 'error',
+      message: 'Não deu para procurar atualização agora. Confira sua internet.',
+    };
   } finally {
     if (timeoutId !== null) {
       globalThis.clearTimeout(timeoutId);
     }
   }
+}
+
+/**
+ * Procura por novidades no GitHub Pages gratuito e baixa em segundo plano no APK.
+ * Nunca trava o app nem gera erro se estiver sem internet ou no navegador.
+ */
+export async function checkForAppUpdate(): Promise<ReadyAppUpdate | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  const result = await checkForAppUpdateDetailed();
+  return result.status === 'ready' ? result.update : null;
 }
 
 export async function applyReadyAppUpdate(bundle: BundleInfo): Promise<void> {

@@ -121,6 +121,30 @@ export function normalizeProject(raw: StoredProject): FloorplanProject {
         ? typed.areaTotalM2
         : 0;
 
+    const rawFloors = Array.isArray(typed.floors) ? typed.floors : undefined;
+    const normalizedFloors =
+      rawFloors && rawFloors.length > 0
+        ? rawFloors
+            .filter(
+              (f) =>
+                Boolean(f) &&
+                (f.level === 1 || f.level === 2 || f.level === 3 || f.level === 4),
+            )
+            .sort((a, b) => a.level - b.level)
+            .map((f) => ({
+              level: f.level,
+              heightCm:
+                typeof f.heightCm === 'number' && Number.isFinite(f.heightCm)
+                  ? f.heightCm
+                  : DEFAULT_WALL_HEIGHT_CM,
+              walls: Array.isArray(f.walls) ? f.walls : [],
+              openings: Array.isArray(f.openings) ? f.openings : [],
+              rooms: Array.isArray(f.rooms) ? f.rooms : [],
+              furniture: Array.isArray(f.furniture) ? f.furniture : [],
+            }))
+        : undefined;
+    const floor1 = normalizedFloors?.find((f) => f.level === 1);
+
     return {
       ...typed,
       id,
@@ -129,13 +153,15 @@ export function normalizeProject(raw: StoredProject): FloorplanProject {
       criadoEm,
       origem,
       heightCm:
-        typeof typed.heightCm === 'number' && Number.isFinite(typed.heightCm)
+        floor1?.heightCm ??
+        (typeof typed.heightCm === 'number' && Number.isFinite(typed.heightCm)
           ? typed.heightCm
-          : DEFAULT_WALL_HEIGHT_CM,
-      walls: typed.walls,
-      openings: Array.isArray(typed.openings) ? typed.openings : [],
-      rooms: Array.isArray(typed.rooms) ? typed.rooms : [],
-      furniture: Array.isArray(typed.furniture) ? typed.furniture : [],
+          : DEFAULT_WALL_HEIGHT_CM),
+      walls: floor1?.walls ?? typed.walls,
+      openings: floor1?.openings ?? (Array.isArray(typed.openings) ? typed.openings : []),
+      rooms: floor1?.rooms ?? (Array.isArray(typed.rooms) ? typed.rooms : []),
+      furniture: floor1?.furniture ?? (Array.isArray(typed.furniture) ? typed.furniture : []),
+      ...(normalizedFloors && normalizedFloors.length > 1 ? { floors: normalizedFloors } : {}),
       larguraM,
       comprimentoM,
       areaTotalM2,

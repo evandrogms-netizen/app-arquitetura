@@ -5,18 +5,27 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   Box,
   Camera,
+  Eye,
+  EyeOff,
   Footprints,
   Home,
   Layers,
+  Moon,
   Smartphone,
   Sun,
+  Sunrise,
+  Sunset,
   X,
 } from 'lucide-react';
-import type { FloorplanProject } from '../../types/floorplan';
+import type { FloorLevelNumber, FloorplanProject } from '../../types/floorplan';
 import { computeBrazilSunState } from '../sun/sunMath';
 import { SunControlBar } from '../sun/SunControlBar';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { downloadDataUrl, shareNativeBase64File } from '../../utils/shareFile';
+import {
+  lockScreenOrientation,
+  unlockScreenOrientation,
+} from '../../utils/screenOrientation';
 import { slugifyFileName } from '../../utils/text';
 import {
   buildHouseGroup,
@@ -24,6 +33,7 @@ import {
   type InteractiveDoor,
   type ViewMode3D,
 } from './houseBuilder3D';
+import { disposeProceduralTextures } from './proceduralTextures';
 import { RoofControlBar } from './RoofControlBar';
 import {
   cmToMeters,
@@ -45,6 +55,7 @@ import {
   stepWalkPhysics,
   type AvatarController,
   type SolidSegment2D,
+  type StairZone3D,
   type WalkInput,
   type WalkState,
 } from './walkPhysics';
@@ -77,21 +88,7 @@ function createWebGLSafe(canvas: HTMLCanvasElement): THREE.WebGLRenderer | null 
 }
 
 function exitFullscreenAndUnlock(): void {
-  try {
-    const orientation = screen.orientation as ScreenOrientation & {
-      unlock?: () => void;
-    };
-    orientation?.unlock?.();
-  } catch {
-    // Ignora caso o navegador não suporte desbloqueio programático
-  }
-  try {
-    if (document.fullscreenElement && document.exitFullscreen) {
-      void document.exitFullscreen().catch(() => {});
-    }
-  } catch {
-    // Ignora se já saiu da tela cheia
-  }
+  void unlockScreenOrientation();
 }
 
 export default function Maquete3DModal({
@@ -105,6 +102,8 @@ export default function Maquete3DModal({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
   const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const fillLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const interiorLightRef = useRef<THREE.PointLight | null>(null);
   const groundMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const sceneGroupRef = useRef<THREE.Group | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -112,6 +111,12 @@ export default function Maquete3DModal({
   const avatarRef = useRef<AvatarController | null>(null);
   const interactiveDoorsRef = useRef<InteractiveDoor[]>([]);
   const solidSegmentsRef = useRef<SolidSegment2D[]>([]);
+  const solidSegmentsByFloorRef = useRef<Record<number, SolidSegment2D[]>>({});
+  const floorElevationsMRef = useRef<Record<number, number>>({ 1: 0 });
+  const floorHeightsMRef = useRef<Record<number, number>>({ 1: cmToMeters(project.heightCm || 280) });
+  const stairZonesRef = useRef<StairZone3D[]>([]);
+  const currentWalkFloorRef = useRef<FloorLevelNumber>(1);
+  const stairCooldownRef = useRef(0);
 
   const modeRef = useRef<ViewMode3D>('maquete');
   const firstPersonRef = useRef(false);
@@ -133,6 +138,7 @@ export default function Maquete3DModal({
     pitch: -0.14,
     grounded: true,
     flying: false,
+    currentFloor: 1,
   });
   const walkInputRef = useRef<WalkInput>({
     moveX: 0,
@@ -146,6 +152,7 @@ export default function Maquete3DModal({
   const rotateNorth45 = useFloorplanStore((s) => s.rotateNorth45);
   const roof = useFloorplanStore((s) => s.roof);
   const setRoof = useFloorplanStore((s) => s.setRoof);
+  const activeFloor = useFloorplanStore((s) => s.activeFloor);
 
   const [mode, setMode] = useState<ViewMode3D>('maquete');
   const [webglError, setWebglError] = useState(false);
@@ -154,7 +161,11 @@ export default function Maquete3DModal({
   const [roofOpen, setRoofOpen] = useState(false);
   const [sunHour, setSunHour] = useState(10);
   const [sunPlaying, setSunPlaying] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [timePreset, setTimePreset] = useState<'manha' | 'tarde' | 'noite'>('manha');
+  const [isLandscape, setIsLandscape] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth > window.innerHeight,
+  );
+  const [currentWalkFloor, setCurrentWalkFloor] = useState<FloorLevelNumber>(1);
 
   const [firstPerson, setFirstPerson] = useState(false);
   const [running, setRunning] = useState(false);
@@ -324,20 +335,22 @@ export default function Maquete3DModal({
     controls.maxDistance = 68;
     controlsRef.current = controls;
 
-    // Iluminação de estúdio + Sol real do Brasil
+    // Iluminação calibrada: céu quente + Sol com bias anti-artefato + preenchimento + luz interna
     const hemi = new THREE.HemisphereLight(
-      isDark ? '#C8E0F4' : '#FFFDF8',
-      isDark ? '#1B3650' : '#C9BFA9',
-      isDark ? 0.92 : 1.08,
+      isDark ? '#A7CBE8' : '#CFE6FA',
+      isDark ? '#1B3650' : '#D9C8AA',
+      isDark ? 0.72 : 0.88,
     );
     scene.add(hemi);
     hemiLightRef.current = hemi;
 
-    const sun = new THREE.DirectionalLight('#FFF7E8', isDark ? 1.05 : 1.35);
+    const sun = new THREE.DirectionalLight('#FFF5DF', isDark ? 1.15 : 1.55);
     sun.position.set(12, 18, 10);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 1024;
     sun.shadow.mapSize.height = 1024;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.02;
     sun.shadow.camera.near = 2;
     sun.shadow.camera.far = 52;
     const d = 16;
@@ -347,6 +360,18 @@ export default function Maquete3DModal({
     sun.shadow.camera.bottom = -d;
     scene.add(sun);
     sunLightRef.current = sun;
+
+    // Luz de preenchimento suave oposta ao sol (sem sombras, evita áreas lavadas/pretas)
+    const fill = new THREE.DirectionalLight('#C7DEF5', isDark ? 0.34 : 0.42);
+    fill.position.set(-14, 10, -10);
+    scene.add(fill);
+    fillLightRef.current = fill;
+
+    // Luz interna quente para iluminar cômodos cobertos e modo Noite/Passear
+    const interior = new THREE.PointLight('#FFE8C2', 1.6, 18, 1.5);
+    interior.position.set(0, Math.max(1.8, wallHeightMRef.current - 0.35), 0);
+    scene.add(interior);
+    interiorLightRef.current = interior;
 
     // Chão amplo suave ao redor da maquete (elimina vazio ao olhar pela janela no Passear)
     const groundGeo = new THREE.CircleGeometry(68, 48);
@@ -390,7 +415,53 @@ export default function Maquete3DModal({
       if (modeRef.current === 'passear') {
         const st = walkStateRef.current;
         st.flying = flyingRef.current;
-        const speed = stepWalkPhysics(st, walkInputRef.current, dt, solidSegmentsRef.current);
+        const curFloor = currentWalkFloorRef.current;
+        const activeSegments =
+          solidSegmentsByFloorRef.current[curFloor] ?? solidSegmentsRef.current;
+        const groundYM = floorElevationsMRef.current[curFloor] ?? 0;
+        const curFloorH = floorHeightsMRef.current[curFloor] ?? wallHeightMRef.current;
+
+        const speed = stepWalkPhysics(st, walkInputRef.current, dt, activeSegments, groundYM);
+
+        // Transição suave entre andares ao caminhar por escadas
+        if (stairCooldownRef.current > 0) {
+          stairCooldownRef.current = Math.max(0, stairCooldownRef.current - dt);
+        } else if (!st.flying && stairZonesRef.current.length > 0 && speed > 0.4) {
+          for (const sz of stairZonesRef.current) {
+            const dist = Math.hypot(st.x - sz.x, st.z - sz.z);
+            if (dist <= sz.radiusM) {
+              if (curFloor === sz.floorFrom) {
+                const nextFloor = sz.floorTo as FloorLevelNumber;
+                currentWalkFloorRef.current = nextFloor;
+                st.currentFloor = nextFloor;
+                st.y = sz.topY;
+                st.vy = 0;
+                st.grounded = true;
+                stairCooldownRef.current = 1.1;
+                setCurrentWalkFloor(nextFloor);
+                break;
+              }
+              if (curFloor === sz.floorTo) {
+                const nextFloor = sz.floorFrom as FloorLevelNumber;
+                currentWalkFloorRef.current = nextFloor;
+                st.currentFloor = nextFloor;
+                st.y = sz.baseY;
+                st.vy = 0;
+                st.grounded = true;
+                stairCooldownRef.current = 1.1;
+                setCurrentWalkFloor(nextFloor);
+                break;
+              }
+            }
+          }
+        }
+
+        // Luz interna acompanha o cômodo e o andar atual do jogador no Modo Passear
+        const interiorLight = interiorLightRef.current;
+        if (interiorLight) {
+          const lightY = (floorElevationsMRef.current[currentWalkFloorRef.current] ?? 0) + Math.max(1.8, curFloorH - 0.35);
+          interiorLight.position.lerp(new THREE.Vector3(st.x, lightY, st.z), frameEase(0.18, dt));
+        }
 
         // Bonequinho animado
         avatar.group.position.set(st.x, st.y, st.z);
@@ -512,11 +583,14 @@ export default function Maquete3DModal({
       sceneRef.current = null;
       hemiLightRef.current = null;
       sunLightRef.current = null;
+      fillLightRef.current = null;
+      interiorLightRef.current = null;
       groundMatRef.current = null;
       sceneGroupRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
       avatarRef.current = null;
+      disposeProceduralTextures();
       exitFullscreenAndUnlock();
     };
     // Inicializa WebGL uma única vez no mount para evitar perda de contexto/câmera
@@ -542,16 +616,22 @@ export default function Maquete3DModal({
         furniture: project.furniture,
         heightCm: project.heightCm,
         roof,
+        floors: project.floors,
       },
       centerCm,
       roof,
       isDark,
       activeMode: mode,
+      activeFloor,
     });
 
     root.add(built.group);
     interactiveDoorsRef.current = built.interactiveDoors;
     solidSegmentsRef.current = built.solidSegments;
+    solidSegmentsByFloorRef.current = built.solidSegmentsByFloor;
+    floorElevationsMRef.current = built.floorElevationsM;
+    floorHeightsMRef.current = built.floorHeightsM;
+    stairZonesRef.current = built.stairZones;
 
     const sun = sunLightRef.current;
     if (sun) {
@@ -571,35 +651,75 @@ export default function Maquete3DModal({
     project.rooms,
     project.furniture,
     project.heightCm,
+    project.floors,
     centerCm,
     roof,
     isDark,
     mode,
+    activeFloor,
   ]);
 
-  // Atualiza tema, posição do Sol, cor do céu, névoa e sombras sem recriar a cena
+  // Atualiza tema, posição do Sol, preenchimento, luzes internas (Dia/Noite), cor do céu e névoa
   useEffect(() => {
     const sun = sunLightRef.current;
     const scene = sceneRef.current;
     const hemi = hemiLightRef.current;
+    const fill = fillLightRef.current;
+    const interior = interiorLightRef.current;
     if (!sun || !scene) return;
 
+    const isNight = timePreset === 'noite';
+
     if (hemi) {
-      hemi.color.set(isDark ? '#C8E0F4' : '#FFFDF8');
-      hemi.groundColor.set(isDark ? '#1B3650' : '#C9BFA9');
-      hemi.intensity = isDark ? 0.92 : 1.08;
+      if (isNight) {
+        hemi.color.set('#3A5A80');
+        hemi.groundColor.set('#0F1E2E');
+        hemi.intensity = 0.42;
+      } else {
+        hemi.color.set(isDark ? '#A7CBE8' : '#CFE6FA');
+        hemi.groundColor.set(isDark ? '#1B3650' : '#D9C8AA');
+        hemi.intensity = isDark ? 0.72 : 0.88;
+      }
     }
 
-    const state = computeBrazilSunState(sunHour, northAngleDeg);
+    const effectiveHour = isNight ? 18 : sunHour;
+    const state = computeBrazilSunState(effectiveHour, northAngleDeg);
     const radius = 22;
     sun.position.set(
       state.direction3D.x * radius,
       Math.max(2.5, state.direction3D.y * radius),
       state.direction3D.z * radius,
     );
-    sun.color.set(state.lightColor);
-    sun.intensity = isDark ? state.intensity * 0.85 : state.intensity;
-    const skyHex = isDark ? state.skyColorEscuro : state.skyColorPapel;
+
+    if (isNight) {
+      sun.color.set('#89A8D0');
+      sun.intensity = 0.34;
+    } else {
+      sun.color.set(state.lightColor);
+      sun.intensity = isDark ? state.intensity * 0.95 : state.intensity * 1.12;
+    }
+
+    if (fill) {
+      fill.position.set(-sun.position.x * 0.65, 10, -sun.position.z * 0.65);
+      fill.color.set(isNight ? '#2B4A6E' : timePreset === 'tarde' ? '#F3D2B3' : '#C7DEF5');
+      fill.intensity = isNight ? 0.22 : isDark ? 0.34 : 0.44;
+    }
+
+    if (interior) {
+      const coveredWalk = mode === 'passear' && roof.visible && roof.style !== 'nenhum';
+      interior.color.set(isNight ? '#FFD89B' : '#FFF1D6');
+      interior.intensity = isNight ? 5.2 : coveredWalk ? 3.2 : 1.4;
+      interior.distance = isNight ? 24 : 18;
+      if (mode !== 'passear') {
+        interior.position.set(0, Math.max(1.8, wallHeightMRef.current - 0.35), 0);
+      }
+    }
+
+    const skyHex = isNight
+      ? '#0D1B2A'
+      : isDark
+        ? state.skyColorEscuro
+        : state.skyColorPapel;
     if (scene.background instanceof THREE.Color) {
       scene.background.set(skyHex);
     } else {
@@ -609,10 +729,10 @@ export default function Maquete3DModal({
       scene.fog.color.set(skyHex);
     }
     if (groundMatRef.current) {
-      groundMatRef.current.color.set(skyHex).multiplyScalar(isDark ? 0.86 : 0.94);
+      groundMatRef.current.color.set(skyHex).multiplyScalar(isNight ? 0.72 : isDark ? 0.86 : 0.94);
     }
     needsRenderRef.current = true;
-  }, [isDark, northAngleDeg, sunHour]);
+  }, [isDark, mode, northAngleDeg, roof.style, roof.visible, sunHour, timePreset]);
 
   // Animação suave da passagem do dia (6h -> 18h)
   useEffect(() => {
@@ -630,8 +750,8 @@ export default function Maquete3DModal({
   }, [onClose]);
 
   useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+    const syncOrientation = () => {
+      setIsLandscape(window.innerWidth > window.innerHeight);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -639,10 +759,14 @@ export default function Maquete3DModal({
         handleClose();
       }
     };
-    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    document.addEventListener('fullscreenchange', syncOrientation);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+      document.removeEventListener('fullscreenchange', syncOrientation);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [handleClose]);
@@ -666,23 +790,12 @@ export default function Maquete3DModal({
   };
 
   const handleRotateLandscape = async () => {
-    if (document.fullscreenElement) {
-      exitFullscreenAndUnlock();
-      return;
-    }
-    try {
-      const rootEl = document.documentElement;
-      if (rootEl.requestFullscreen) {
-        await rootEl.requestFullscreen();
-      }
-      const orientation = screen.orientation as ScreenOrientation & {
-        lock?: (mode: string) => Promise<void>;
-      };
-      if (orientation?.lock) {
-        await orientation.lock('landscape');
-      }
-    } catch {
-      // Fallback silencioso caso o navegador exija virar o celular manualmente
+    const nextMode = isLandscape ? 'portrait' : 'landscape';
+    const locked = await lockScreenOrientation(nextMode);
+    if (locked) {
+      setIsLandscape(nextMode === 'landscape');
+    } else {
+      setIsLandscape(window.innerWidth > window.innerHeight);
     }
   };
 
@@ -777,17 +890,25 @@ export default function Maquete3DModal({
     });
   }, []);
 
-  const handleTeleport = useCallback((target: { x: number; z: number }) => {
-    const st = walkStateRef.current;
-    st.x = target.x;
-    st.z = target.z;
-    st.y = 0;
-    st.vy = 0;
-    st.grounded = true;
-    const pose = { x: st.x, z: st.z, yaw: st.yaw };
-    lastEmittedPoseRef.current = pose;
-    setPlayerPose(pose);
-  }, []);
+  const handleTeleport = useCallback(
+    (target: { x: number; z: number }, floorLevel?: FloorLevelNumber) => {
+      const nextFloor = floorLevel ?? currentWalkFloorRef.current;
+      const groundYM = floorElevationsMRef.current[nextFloor] ?? 0;
+      currentWalkFloorRef.current = nextFloor;
+      setCurrentWalkFloor(nextFloor);
+      const st = walkStateRef.current;
+      st.x = target.x;
+      st.z = target.z;
+      st.y = groundYM;
+      st.vy = 0;
+      st.grounded = true;
+      st.currentFloor = nextFloor;
+      const pose = { x: st.x, z: st.z, yaw: st.yaw };
+      lastEmittedPoseRef.current = pose;
+      setPlayerPose(pose);
+    },
+    [],
+  );
 
   return (
     <div
@@ -799,13 +920,15 @@ export default function Maquete3DModal({
     >
       {/* Topo compacto da maquete (cabe com folga em 390px em pé e deitado) */}
       <div
-        className="pointer-events-none fixed top-0 right-0 left-0 z-20 flex items-center justify-between gap-1.5 px-2.5 py-1.5"
+        className="pointer-events-none fixed top-0 right-0 left-0 z-20 flex items-center justify-between gap-1 px-2 py-1.5"
         style={{ paddingTop: 'max(0.45rem, env(safe-area-inset-top, 0px))' }}
       >
         <div
-          className="pointer-events-auto flex min-w-0 max-w-[116px] items-center gap-1.5 rounded-2xl border px-2.5 py-2 shadow-sm backdrop-blur-md sm:max-w-xs"
+          className={`pointer-events-auto flex min-w-0 items-center gap-1.5 rounded-2xl border px-2.5 py-2 shadow-sm backdrop-blur-md ${
+            mode === 'passear' ? 'hidden max-w-[110px] sm:flex' : 'max-w-[116px] sm:max-w-xs'
+          }`}
           style={{
-            backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
+            backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
             borderColor: 'var(--borda)',
           }}
         >
@@ -813,9 +936,68 @@ export default function Maquete3DModal({
           <span className="truncate text-[11px] font-bold sm:text-xs">{project.nome}</span>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1">
+        <div
+          className={`pointer-events-auto flex items-center gap-1 ${
+            mode === 'passear' ? 'ml-auto' : ''
+          }`}
+        >
           {!webglError && (
             <>
+              {/* Botão direto de 1 toque para Mostrar / Esconder telhado */}
+              <button
+                id="botao-visibilidade-telhado-3d"
+                type="button"
+                onClick={() => {
+                  const hasRoofStyle = roof.style !== 'nenhum';
+                  if (roof.visible && hasRoofStyle) {
+                    setRoof({ ...roof, visible: false });
+                  } else {
+                    setRoof({
+                      ...roof,
+                      style: hasRoofStyle ? roof.style : 'duas-aguas',
+                      visible: true,
+                    });
+                  }
+                }}
+                aria-pressed={roof.visible && roof.style !== 'nenhum'}
+                aria-label={
+                  roof.visible && roof.style !== 'nenhum'
+                    ? 'Esconder telhado'
+                    : 'Mostrar telhado'
+                }
+                title={
+                  roof.visible && roof.style !== 'nenhum'
+                    ? 'Esconder telhado'
+                    : 'Mostrar telhado'
+                }
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                style={{
+                  backgroundColor:
+                    roof.visible && roof.style !== 'nenhum'
+                      ? 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)'
+                      : 'var(--musgo)',
+                  borderColor:
+                    roof.visible && roof.style !== 'nenhum'
+                      ? 'var(--borda)'
+                      : 'var(--musgo)',
+                  color:
+                    roof.visible && roof.style !== 'nenhum'
+                      ? 'var(--primaria)'
+                      : '#FFFFFF',
+                }}
+              >
+                {roof.visible && roof.style !== 'nenhum' ? (
+                  <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                {mode !== 'passear' && (
+                  <span className="hidden min-[520px]:inline">
+                    {roof.visible && roof.style !== 'nenhum' ? 'Esconder' : 'Telhado'}
+                  </span>
+                )}
+              </button>
+
               <button
                 id="botao-telhado-3d"
                 type="button"
@@ -825,66 +1007,126 @@ export default function Maquete3DModal({
                 }}
                 aria-pressed={roofOpen}
                 aria-label="Opções de telhado"
+                title="Estilo e cor do telhado"
                 className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
-                  backgroundColor:
-                    roofOpen || (roof.visible && roof.style !== 'nenhum')
-                      ? 'var(--primaria)'
-                      : 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
-                  borderColor:
-                    roofOpen || (roof.visible && roof.style !== 'nenhum')
-                      ? 'var(--primaria)'
-                      : 'var(--borda)',
-                  color:
-                    roofOpen || (roof.visible && roof.style !== 'nenhum')
-                      ? '#FFFFFF'
-                      : 'var(--primaria)',
+                  backgroundColor: roofOpen
+                    ? 'var(--primaria)'
+                    : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                  borderColor: roofOpen ? 'var(--primaria)' : 'var(--borda)',
+                  color: roofOpen ? '#FFFFFF' : 'var(--primaria)',
                 }}
               >
                 <Home className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="hidden min-[420px]:inline">Telhado</span>
+                {mode !== 'passear' && <span className="hidden min-[460px]:inline">Estilo</span>}
               </button>
 
+              {/* Botão rápido de 1 toque: Manhã / Tarde / Noite */}
               <button
-                id="botao-sol-3d"
+                id="botao-periodo-3d"
                 type="button"
                 onClick={() => {
-                  setSunOpen((prev) => !prev);
-                  setRoofOpen(false);
+                  setSunPlaying(false);
+                  if (timePreset === 'manha') {
+                    setTimePreset('tarde');
+                    setSunHour(16);
+                  } else if (timePreset === 'tarde') {
+                    setTimePreset('noite');
+                    setSunHour(18);
+                  } else {
+                    setTimePreset('manha');
+                    setSunHour(9);
+                  }
                 }}
-                aria-pressed={sunOpen}
-                aria-label="Simulador de sol"
+                aria-label={`Trocar horário (atual: ${timePreset})`}
+                title={
+                  timePreset === 'manha'
+                    ? 'Manhã — tocar para Tarde'
+                    : timePreset === 'tarde'
+                      ? 'Tarde — tocar para Noite'
+                      : 'Noite — tocar para Manhã'
+                }
                 className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
-                  backgroundColor: sunOpen
-                    ? '#D95D39'
-                    : 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
-                  borderColor: sunOpen ? '#D95D39' : 'var(--borda)',
-                  color: sunOpen ? '#FFFFFF' : 'var(--terracota)',
+                  backgroundColor:
+                    timePreset === 'noite'
+                      ? '#13293D'
+                      : timePreset === 'tarde'
+                        ? '#D95D39'
+                        : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                  borderColor:
+                    timePreset === 'noite'
+                      ? '#68B0D8'
+                      : timePreset === 'tarde'
+                        ? '#D95D39'
+                        : 'var(--borda)',
+                  color: timePreset === 'manha' ? 'var(--terracota)' : '#FFFFFF',
                 }}
               >
-                <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="hidden min-[420px]:inline">Sol</span>
+                {timePreset === 'manha' ? (
+                  <Sunrise className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : timePreset === 'tarde' ? (
+                  <Sunset className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Moon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                {mode !== 'passear' && (
+                  <span className="hidden min-[520px]:inline">
+                    {timePreset === 'manha' ? 'Manhã' : timePreset === 'tarde' ? 'Tarde' : 'Noite'}
+                  </span>
+                )}
               </button>
+
+              {mode !== 'passear' && (
+                <button
+                  id="botao-sol-3d"
+                  type="button"
+                  onClick={() => {
+                    setSunOpen((prev) => !prev);
+                    setRoofOpen(false);
+                    if (timePreset === 'noite') {
+                      setTimePreset('manha');
+                    }
+                  }}
+                  aria-pressed={sunOpen}
+                  aria-label="Simulador de sol"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
+                  style={{
+                    backgroundColor: sunOpen
+                      ? '#D95D39'
+                      : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                    borderColor: sunOpen ? '#D95D39' : 'var(--borda)',
+                    color: sunOpen ? '#FFFFFF' : 'var(--terracota)',
+                  }}
+                >
+                  <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden min-[460px]:inline">Sol</span>
+                </button>
+              )}
 
               <button
                 id="botao-deitar-3d"
                 type="button"
                 onClick={() => void handleRotateLandscape()}
-                aria-pressed={isFullscreen}
-                aria-label={isFullscreen ? 'Sair da tela cheia deitada' : 'Tela cheia deitada'}
-                title={isFullscreen ? 'Sair da tela cheia' : 'Deitar tela'}
+                aria-pressed={isLandscape}
+                aria-label={isLandscape ? 'Voltar tela em pé' : 'Deitar tela'}
+                title={isLandscape ? 'Em pé' : 'Deitar tela'}
                 className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
-                  backgroundColor: isFullscreen
+                  backgroundColor: isLandscape
                     ? 'var(--primaria)'
-                    : 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
-                  borderColor: isFullscreen ? 'var(--primaria)' : 'var(--borda)',
-                  color: isFullscreen ? '#FFFFFF' : 'var(--texto)',
+                    : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                  borderColor: isLandscape ? 'var(--primaria)' : 'var(--borda)',
+                  color: isLandscape ? '#FFFFFF' : 'var(--texto)',
                 }}
               >
-                <Smartphone className="h-4 w-4 shrink-0 rotate-90" aria-hidden="true" />
-                <span className="hidden sm:inline">Deitar</span>
+                <Smartphone
+                  className={`h-4 w-4 shrink-0 transition-transform ${isLandscape ? '' : 'rotate-90'}`}
+                  aria-hidden="true"
+                />
+                {mode !== 'passear' && (
+                  <span className="hidden sm:inline">{isLandscape ? 'Em pé' : 'Deitar'}</span>
+                )}
               </button>
 
               <button
@@ -892,14 +1134,14 @@ export default function Maquete3DModal({
                 type="button"
                 onClick={() => void handlePhoto3D()}
                 aria-label="Salvar foto 3D"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl px-2.5 text-[11px] font-bold whitespace-nowrap shadow-sm transition active:scale-95"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl px-2 text-[11px] font-bold whitespace-nowrap shadow-sm transition active:scale-95"
                 style={{
                   backgroundColor: 'var(--terracota)',
                   color: '#FFFFFF',
                 }}
               >
                 <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Foto</span>
+                {mode !== 'passear' && <span>Foto</span>}
               </button>
             </>
           )}
@@ -911,7 +1153,7 @@ export default function Maquete3DModal({
             aria-label="Voltar para a prancheta 2D"
             className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border shadow-sm backdrop-blur-md transition active:scale-95"
             style={{
-              backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
+              backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
               borderColor: 'var(--borda)',
               color: 'var(--texto)',
             }}
@@ -965,6 +1207,11 @@ export default function Maquete3DModal({
           project={project}
           centerCm={centerCm}
           playerPose={playerPose}
+          currentFloor={currentWalkFloor}
+          onSelectFloor={(lvl) => {
+            currentWalkFloorRef.current = lvl;
+            setCurrentWalkFloor(lvl);
+          }}
           firstPerson={firstPerson}
           running={running}
           flying={flying}

@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import {
   getFloorMaterialInfo,
+  getProjectFloors,
   isWindowOpening,
+  type FloorLevelNumber,
   type FloorplanProject,
   type Point,
   type RoofConfig,
 } from '../../types/floorplan';
 import { resolveWallStrokeColor, wallLength } from '../canvas/geometry';
 import { buildFurnitureMesh } from './furniture3D';
+import { getProceduralTexture } from './proceduralTextures';
 import { buildRoofMesh } from './roof3D';
 import {
   cmToMeters,
@@ -23,6 +26,7 @@ import {
   buildSolidWallSegments3D,
   DOOR_PROXIMITY_M,
   type SolidSegment2D,
+  type StairZone3D,
 } from './walkPhysics';
 
 export type ViewMode3D = 'maquete' | 'meia-parede' | 'passear';
@@ -73,24 +77,30 @@ export function disposeObjectTree(obj: THREE.Object3D): void {
 export interface BuildHouseGroupParams {
   project: Pick<
     FloorplanProject,
-    'walls' | 'openings' | 'rooms' | 'furniture' | 'heightCm' | 'roof'
+    'walls' | 'openings' | 'rooms' | 'furniture' | 'heightCm' | 'roof' | 'floors'
   >;
   centerCm: Point;
   roof: RoofConfig;
   isDark: boolean;
   activeMode: ViewMode3D;
+  activeFloor?: FloorLevelNumber;
 }
 
 export interface BuildHouseGroupResult {
   group: THREE.Group;
   interactiveDoors: InteractiveDoor[];
   solidSegments: SolidSegment2D[];
+  solidSegmentsByFloor: Record<number, SolidSegment2D[]>;
+  floorElevationsM: Record<number, number>;
+  floorHeightsM: Record<number, number>;
+  stairZones: StairZone3D[];
   sphere: ReturnType<typeof computeProjectBoundingSphere>;
 }
 
 /**
- * Constrói toda a geometria 3D da casa (base, pisos, paredes recortadas,
- * aberturas interativas, móveis e telhado) com compartilhamento de materiais.
+ * Constrói toda a geometria 3D da casa (1º ao 4º andar empilhados em Y real,
+ * lajes entre pavimentos, pisos com texturas, paredes recortadas, aberturas
+ * interativas, móveis e telhado no topo do último andar).
  */
 export function buildHouseGroup({
   project,
@@ -98,13 +108,21 @@ export function buildHouseGroup({
   roof,
   isDark,
   activeMode,
+  activeFloor = 1,
 }: BuildHouseGroupParams): BuildHouseGroupResult {
   const group = new THREE.Group();
   const interactiveDoors: InteractiveDoor[] = [];
-  const solidSegments = buildSolidWallSegments3D(project.walls, project.openings, centerCm);
+  const allFloors = getProjectFloors(project);
+  const solidSegmentsByFloor: Record<number, SolidSegment2D[]> = {};
+  const floorElevationsM: Record<number, number> = {};
+  const floorHeightsM: Record<number, number> = {};
+  const stairZones: StairZone3D[] = [];
+
   const sphere = computeProjectBoundingSphere(project);
-  const maxWallH =
-    activeMode === 'meia-parede' ? HALF_WALL_HEIGHT_CM : project.heightCm || 280;
+  const maxVisibleFloorInCut =
+    activeMode === 'meia-parede'
+      ? Math.min(activeFloor, allFloors[allFloors.length - 1].level)
+      : allFloors[allFloors.length - 1].level;
 
   // Base/terreno estilo maquete arquitetônica
   const baseW = sphere.widthM + 4.8;
@@ -130,42 +148,8 @@ export function buildHouseGroup({
   grid.position.y = -0.005;
   group.add(grid);
 
-  // Pisos reais dos cômodos (compartilhando materiais por tipo)
+  // Materiais compartilhados entre todos os pavimentos
   const floorMatCache = new Map<string, THREE.MeshStandardMaterial>();
-  for (const room of project.rooms) {
-    if (room.polygon.length < 3) continue;
-    const shape = new THREE.Shape();
-    const first = toWorld3D(room.polygon[0], centerCm);
-    shape.moveTo(first.x, -first.z);
-    for (let i = 1; i < room.polygon.length; i++) {
-      const p = toWorld3D(room.polygon[i], centerCm);
-      shape.lineTo(p.x, -p.z);
-    }
-    shape.closePath();
-
-    const floorGeo = new THREE.ShapeGeometry(shape);
-    const matInfo = getFloorMaterialInfo(room.floorMaterial);
-    const floorColor = isDark ? matInfo.fillEscuro : matInfo.fillPapel;
-    const floorKey = `${room.floorMaterial}|${floorColor}`;
-    let floorMat = floorMatCache.get(floorKey);
-    if (!floorMat) {
-      floorMat = new THREE.MeshStandardMaterial({
-        color: floorColor,
-        roughness: room.floorMaterial === 'agua-piscina' ? 0.16 : 0.85,
-        metalness: room.floorMaterial === 'agua-piscina' ? 0.18 : 0.02,
-        side: THREE.DoubleSide,
-      });
-      floorMatCache.set(floorKey, floorMat);
-    }
-
-    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-    floorMesh.rotation.x = -Math.PI / 2;
-    floorMesh.position.y = 0.008;
-    floorMesh.receiveShadow = true;
-    group.add(floorMesh);
-  }
-
-  // Materiais compartilhados sob demanda para paredes e aberturas (sem .clone() nem vazamentos)
   const defaultWallColor = isDark ? '#DCE6EE' : '#F6F3EC';
   const capColor = isDark ? '#68B0D8' : '#2B2D2F';
   const wallMatCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -178,12 +162,19 @@ export function buildHouseGroup({
     return mat;
   };
 
+  let slabMat: THREE.MeshStandardMaterial | null = null;
   let wallCapMat: THREE.MeshStandardMaterial | null = null;
   let doorLeafMat: THREE.MeshStandardMaterial | null = null;
   let gateMetalMat: THREE.MeshStandardMaterial | null = null;
   let windowGlassMat: THREE.MeshStandardMaterial | null = null;
   let windowFrameMat: THREE.MeshStandardMaterial | null = null;
 
+  const getSlabMat = () =>
+    (slabMat ??= new THREE.MeshStandardMaterial({
+      color: isDark ? '#243B52' : '#DED8CC',
+      roughness: 0.88,
+      side: THREE.DoubleSide,
+    }));
   const getWallCapMat = () =>
     (wallCapMat ??= new THREE.MeshStandardMaterial({ color: capColor, roughness: 0.7 }));
   const getDoorLeafMat = () =>
@@ -210,231 +201,404 @@ export function buildHouseGroup({
     }));
 
   const initialOpen = activeMode === 'passear' ? 0 : 0.65;
+  let cumulativeYM = 0;
+  let totalHeightM = 0;
+  let topRenderedFloor = allFloors[0];
 
-  for (const wall of project.walls) {
-    const lenCm = wallLength(wall);
-    if (lenCm < 5) continue;
+  for (let fi = 0; fi < allFloors.length; fi++) {
+    const floor = allFloors[fi];
+    const floorHeightM = Math.max(1.2, cmToMeters(floor.heightCm || 280));
+    const baseYM = cumulativeYM;
+    floorElevationsM[floor.level] = baseYM;
+    floorHeightsM[floor.level] = floorHeightM;
+    solidSegmentsByFloor[floor.level] = buildSolidWallSegments3D(
+      floor.walls,
+      floor.openings,
+      centerCm,
+    );
 
-    const pStart = toWorld3D(wall.start, centerCm);
-    const pEnd = toWorld3D(wall.end, centerCm);
-    const angle = Math.atan2(pEnd.z - pStart.z, pEnd.x - pStart.x);
-    const ux = (wall.end.x - wall.start.x) / lenCm;
-    const uy = (wall.end.y - wall.start.y) / lenCm;
-    const thicknessM = Math.max(0.1, cmToMeters(wall.thicknessCm));
-
-    const normalizedWallColor = (wall.color ?? '').trim().toLowerCase();
-    const resolvedWallColor =
-      !normalizedWallColor || normalizedWallColor === '#2b2d2f'
-        ? defaultWallColor
-        : resolveWallStrokeColor(wall.color, isDark, defaultWallColor);
-    const segMaterial = getWallMat(resolvedWallColor);
-
-    const solidBoxes = sliceWallIntoSolidBoxes(wall, project.openings, maxWallH);
-    for (const sb of solidBoxes) {
-      const segLenM = cmToMeters(sb.offsetEndCm - sb.offsetStartCm);
-      const segHM = cmToMeters(sb.yTopCm - sb.yBottomCm);
-      if (segLenM < 0.02 || segHM < 0.02) continue;
-
-      const midOffset = (sb.offsetStartCm + sb.offsetEndCm) / 2;
-      const midPt = toWorld3D(
-        { x: wall.start.x + ux * midOffset, y: wall.start.y + uy * midOffset },
-        centerCm,
-      );
-
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(segLenM, segHM, thicknessM),
-        segMaterial,
-      );
-      mesh.position.set(midPt.x, cmToMeters(sb.yBottomCm) + segHM / 2, midPt.z);
-      mesh.rotation.y = -angle;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-
-      if (activeMode === 'meia-parede' && sb.yTopCm >= maxWallH - 1) {
-        const cap = new THREE.Mesh(
-          new THREE.BoxGeometry(segLenM + 0.005, 0.04, thicknessM + 0.01),
-          getWallCapMat(),
-        );
-        cap.position.set(midPt.x, cmToMeters(sb.yTopCm) + 0.02, midPt.z);
-        cap.rotation.y = -angle;
-        group.add(cap);
+    // Detecta escadas para subir/descer suavemente no Modo Passear
+    if (fi < allFloors.length - 1) {
+      const nextFloor = allFloors[fi + 1];
+      for (const item of floor.furniture) {
+        const label = `${item.catalogId} ${item.name}`.toLowerCase();
+        if (label.includes('escada') || label.includes('stair')) {
+          const pos = toWorld3D({ x: item.x, y: item.y }, centerCm);
+          stairZones.push({
+            floorFrom: floor.level,
+            floorTo: nextFloor.level,
+            x: pos.x,
+            z: pos.z,
+            radiusM: Math.max(
+              0.95,
+              Math.hypot(cmToMeters(item.widthCm), cmToMeters(item.depthCm)) * 0.55,
+            ),
+            baseY: baseYM,
+            topY: baseYM + floorHeightM,
+          });
+        }
       }
     }
 
-    // Portas, janelas e portões (com abertura automática ao se aproximar no Passear)
-    const wallOps = project.openings.filter((o) => o.wallId === wall.id);
-    for (const op of wallOps) {
-      const opCenter = toWorld3D(
-        { x: wall.start.x + ux * op.offsetCm, y: wall.start.y + uy * op.offsetCm },
-        centerCm,
-      );
-      const opGroup = new THREE.Group();
-      opGroup.position.set(opCenter.x, 0, opCenter.z);
-      opGroup.rotation.y = -angle;
+    cumulativeYM += floorHeightM;
+    totalHeightM = cumulativeYM;
 
-      const opW = cmToMeters(op.widthCm);
-      const triggerRadius = Math.max(DOOR_PROXIMITY_M, opW * 0.5 + 0.9);
+    // No modo Corte, oculta andares acima do andar ativo
+    if (activeMode === 'meia-parede' && floor.level > maxVisibleFloorInCut) {
+      continue;
+    }
 
-      if (isWindowOpening(op.type)) {
-        const sillCm = op.type === 'janela-alta' ? 155 : WINDOW_SILL_CM;
-        const bottom = cmToMeters(Math.min(sillCm, maxWallH));
-        const top = cmToMeters(Math.min(WINDOW_TOP_CM, maxWallH));
-        const winH = Math.max(0.05, top - bottom);
-        if (maxWallH > sillCm + 5) {
+    topRenderedFloor = floor;
+    const isCutFloor =
+      activeMode === 'meia-parede' && floor.level === maxVisibleFloorInCut;
+    const maxWallH = isCutFloor ? HALF_WALL_HEIGHT_CM : floor.heightCm || 280;
+
+    const floorGroup = new THREE.Group();
+    floorGroup.position.y = baseYM;
+    group.add(floorGroup);
+
+    // Laje entre pavimentos (para 2º, 3º e 4º andar)
+    if (floor.level > 1) {
+      const belowRooms = allFloors[fi - 1]?.rooms.filter((r) => r.polygon.length >= 3) ?? [];
+      if (belowRooms.length > 0) {
+        for (const r of belowRooms) {
+          const shape = new THREE.Shape();
+          const first = toWorld3D(r.polygon[0], centerCm);
+          shape.moveTo(first.x, -first.z);
+          for (let i = 1; i < r.polygon.length; i++) {
+            const p = toWorld3D(r.polygon[i], centerCm);
+            shape.lineTo(p.x, -p.z);
+          }
+          shape.closePath();
+          const slab = new THREE.Mesh(new THREE.ShapeGeometry(shape), getSlabMat());
+          slab.rotation.x = -Math.PI / 2;
+          slab.position.y = -0.02;
+          slab.receiveShadow = true;
+          slab.castShadow = true;
+          floorGroup.add(slab);
+        }
+      } else {
+        const fallbackSlab = new THREE.Mesh(
+          new THREE.BoxGeometry(sphere.widthM + 0.3, 0.1, sphere.depthM + 0.3),
+          getSlabMat(),
+        );
+        fallbackSlab.position.y = -0.05;
+        fallbackSlab.receiveShadow = true;
+        fallbackSlab.castShadow = true;
+        floorGroup.add(fallbackSlab);
+      }
+    }
+
+    // Pisos reais dos cômodos com texturas procedurais leves
+    for (const room of floor.rooms) {
+      if (room.polygon.length < 3) continue;
+      const shape = new THREE.Shape();
+      const first = toWorld3D(room.polygon[0], centerCm);
+      shape.moveTo(first.x, -first.z);
+      for (let i = 1; i < room.polygon.length; i++) {
+        const p = toWorld3D(room.polygon[i], centerCm);
+        shape.lineTo(p.x, -p.z);
+      }
+      shape.closePath();
+
+      const floorGeo = new THREE.ShapeGeometry(shape);
+      const matInfo = getFloorMaterialInfo(room.floorMaterial);
+      const floorColor = isDark ? matInfo.fillEscuro : matInfo.fillPapel;
+      const floorKey = `${room.floorMaterial}|${floorColor}`;
+      let floorMat = floorMatCache.get(floorKey);
+      if (!floorMat) {
+        const m = room.floorMaterial;
+        const texKind =
+          m.includes('madeira') || m.includes('deck') || m.includes('taco') || m.includes('laminado')
+            ? 'wood'
+            : m.includes('grama') || m.includes('jardim')
+              ? 'grass'
+              : m === 'agua-piscina' || m.includes('concreto') || m.includes('cimento')
+                ? null
+                : 'tile';
+        const map = texKind ? getProceduralTexture(texKind) : null;
+
+        floorMat = new THREE.MeshStandardMaterial({
+          color: floorColor,
+          map,
+          roughness: room.floorMaterial === 'agua-piscina' ? 0.16 : texKind === 'grass' ? 0.94 : 0.82,
+          metalness: room.floorMaterial === 'agua-piscina' ? 0.18 : 0.02,
+          side: THREE.DoubleSide,
+        });
+        floorMatCache.set(floorKey, floorMat);
+      }
+
+      const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+      floorMesh.rotation.x = -Math.PI / 2;
+      floorMesh.position.y = 0.008;
+      floorMesh.receiveShadow = true;
+      floorGroup.add(floorMesh);
+    }
+
+    // Paredes recortadas + aberturas interativas
+    for (const wall of floor.walls) {
+      const lenCm = wallLength(wall);
+      if (lenCm < 5) continue;
+
+      const pStart = toWorld3D(wall.start, centerCm);
+      const pEnd = toWorld3D(wall.end, centerCm);
+      const angle = Math.atan2(pEnd.z - pStart.z, pEnd.x - pStart.x);
+      const ux = (wall.end.x - wall.start.x) / lenCm;
+      const uy = (wall.end.y - wall.start.y) / lenCm;
+      const thicknessM = Math.max(0.1, cmToMeters(wall.thicknessCm));
+
+      const normalizedWallColor = (wall.color ?? '').trim().toLowerCase();
+      const resolvedWallColor =
+        !normalizedWallColor || normalizedWallColor === '#2b2d2f'
+          ? defaultWallColor
+          : resolveWallStrokeColor(wall.color, isDark, defaultWallColor);
+      const segMaterial = getWallMat(resolvedWallColor);
+
+      const solidBoxes = sliceWallIntoSolidBoxes(wall, floor.openings, maxWallH);
+      for (const sb of solidBoxes) {
+        const segLenM = cmToMeters(sb.offsetEndCm - sb.offsetStartCm);
+        const segHM = cmToMeters(sb.yTopCm - sb.yBottomCm);
+        if (segLenM < 0.02 || segHM < 0.02) continue;
+
+        const midOffset = (sb.offsetStartCm + sb.offsetEndCm) / 2;
+        const midPt = toWorld3D(
+          { x: wall.start.x + ux * midOffset, y: wall.start.y + uy * midOffset },
+          centerCm,
+        );
+
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(segLenM, segHM, thicknessM),
+          segMaterial,
+        );
+        mesh.position.set(midPt.x, cmToMeters(sb.yBottomCm) + segHM / 2, midPt.z);
+        mesh.rotation.y = -angle;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        floorGroup.add(mesh);
+
+        // Capeamento escuro no topo das paredes no modo Corte (dá leitura de planta cortada)
+        if (isCutFloor && sb.yTopCm >= maxWallH - 1) {
+          const cap = new THREE.Mesh(
+            new THREE.BoxGeometry(segLenM + 0.01, 0.035, thicknessM + 0.01),
+            getWallCapMat(),
+          );
+          cap.position.set(midPt.x, cmToMeters(sb.yTopCm) + 0.016, midPt.z);
+          cap.rotation.y = -angle;
+          floorGroup.add(cap);
+        }
+      }
+
+      // Aberturas desta parede
+      const wallOps = floor.openings.filter((o) => o.wallId === wall.id);
+      for (const op of wallOps) {
+        const opCenter = toWorld3D(
+          { x: wall.start.x + ux * op.offsetCm, y: wall.start.y + uy * op.offsetCm },
+          centerCm,
+        );
+        const opW = cmToMeters(op.widthCm);
+        const opGroup = new THREE.Group();
+        opGroup.position.set(opCenter.x, 0, opCenter.z);
+        opGroup.rotation.y = -angle;
+
+        if (isWindowOpening(op.type)) {
+          const sillCm = op.type === 'janela-alta' ? 155 : WINDOW_SILL_CM;
+          const winTopCm = Math.min(WINDOW_TOP_CM, maxWallH);
+          if (winTopCm <= sillCm + 5) continue;
+          const winH = cmToMeters(winTopCm - sillCm);
+          const winY = cmToMeters(sillCm) + winH / 2;
+
           const glass = new THREE.Mesh(
-            new THREE.BoxGeometry(opW, winH, 0.04),
+            new THREE.BoxGeometry(opW - 0.04, winH - 0.04, 0.03),
             getWindowGlassMat(),
           );
-          glass.position.set(0, bottom + winH / 2, 0);
+          glass.position.y = winY;
           opGroup.add(glass);
 
-          const bar = new THREE.Mesh(
-            new THREE.BoxGeometry(opW, 0.04, 0.07),
-            getWindowFrameMat(),
+          const frameMat = getWindowFrameMat();
+          const fThick = 0.045;
+          const topBar = new THREE.Mesh(
+            new THREE.BoxGeometry(opW, fThick, thicknessM + 0.02),
+            frameMat,
           );
-          bar.position.set(0, bottom + 0.02, 0);
-          opGroup.add(bar);
+          topBar.position.y = winY + winH / 2;
+          opGroup.add(topBar);
+          const botBar = new THREE.Mesh(
+            new THREE.BoxGeometry(opW, fThick, thicknessM + 0.02),
+            frameMat,
+          );
+          botBar.position.y = winY - winH / 2;
+          opGroup.add(botBar);
+        } else if (op.type === 'vao-aberto') {
+          continue;
+        } else if (op.type === 'porta-dupla' || op.type === 'portao-duplo') {
+          const leafH = cmToMeters(Math.min(op.heightCm || DOOR_HEIGHT_CM, maxWallH));
+          const leafMat = op.type === 'portao-duplo' ? getGateMetalMat() : getDoorLeafMat();
+          const halfW = opW / 2;
+
+          const pivotA = new THREE.Group();
+          pivotA.position.set(-halfW, leafH / 2, 0);
+          const leafA = new THREE.Mesh(new THREE.BoxGeometry(halfW, leafH, 0.045), leafMat);
+          leafA.position.x = halfW / 2;
+          pivotA.add(leafA);
+          const openRotA = (Math.PI / 2) * 0.85 * op.swingSide;
+          pivotA.rotation.y = openRotA * initialOpen;
+          opGroup.add(pivotA);
+
+          const pivotB = new THREE.Group();
+          pivotB.position.set(halfW, leafH / 2, 0);
+          const leafB = new THREE.Mesh(new THREE.BoxGeometry(halfW, leafH, 0.045), leafMat);
+          leafB.position.x = -halfW / 2;
+          pivotB.add(leafB);
+          const openRotB = -(Math.PI / 2) * 0.85 * op.swingSide;
+          pivotB.rotation.y = openRotB * initialOpen;
+          opGroup.add(pivotB);
+
+          interactiveDoors.push({
+            x: opCenter.x,
+            z: opCenter.z,
+            triggerRadius: Math.max(DOOR_PROXIMITY_M, opW * 0.85),
+            kind: 'double',
+            pivotA,
+            pivotB,
+            openRotA,
+            openRotB,
+            openFactor: initialOpen,
+          });
+        } else if (op.type === 'porta-correr' || op.type === 'portao-correr') {
+          const leafH = cmToMeters(Math.min(op.heightCm || DOOR_HEIGHT_CM, maxWallH));
+          const triggerRadius = Math.max(DOOR_PROXIMITY_M, opW * 0.9);
+          const leafMat = op.type === 'portao-correr' ? getGateMetalMat() : getWindowGlassMat();
+
+          const fixedLeaf = new THREE.Mesh(
+            new THREE.BoxGeometry(opW * 0.5, leafH, 0.045),
+            leafMat,
+          );
+          fixedLeaf.position.set(-opW * 0.25 * op.hingeSide, leafH / 2, 0);
+          opGroup.add(fixedLeaf);
+
+          const panel = new THREE.Mesh(
+            new THREE.BoxGeometry(opW * 0.52, leafH, 0.045),
+            leafMat,
+          );
+          const baseX = opW * 0.24 * op.hingeSide;
+          const slideDist = -opW * 0.48 * op.hingeSide;
+          panel.position.set(
+            baseX + slideDist * initialOpen,
+            leafH / 2,
+            (thicknessM / 2 + 0.025) * op.swingSide,
+          );
+          opGroup.add(panel);
+
+          interactiveDoors.push({
+            x: opCenter.x,
+            z: opCenter.z,
+            triggerRadius,
+            kind: 'slide',
+            panel,
+            baseX,
+            slideDist,
+            openFactor: initialOpen,
+          });
+        } else if (op.type === 'portao-garagem') {
+          const leafH = cmToMeters(Math.min(op.heightCm || 220, maxWallH));
+          const triggerRadius = Math.max(DOOR_PROXIMITY_M, opW * 0.9);
+          const pivotA = new THREE.Group();
+          pivotA.position.set(0, leafH, 0);
+          const panel = new THREE.Mesh(
+            new THREE.BoxGeometry(opW, leafH, 0.06),
+            getGateMetalMat(),
+          );
+          panel.position.set(0, -leafH / 2, 0);
+          pivotA.add(panel);
+          const openRotA = -(Math.PI / 2) * 0.92;
+          pivotA.rotation.x = openRotA * initialOpen;
+          opGroup.add(pivotA);
+
+          interactiveDoors.push({
+            x: opCenter.x,
+            z: opCenter.z,
+            triggerRadius,
+            kind: 'garage',
+            pivotA,
+            openRotA,
+            openFactor: initialOpen,
+          });
+        } else {
+          const leafH = cmToMeters(Math.min(op.heightCm || DOOR_HEIGHT_CM, maxWallH));
+          const leafMat = op.type === 'portao-social' ? getGateMetalMat() : getDoorLeafMat();
+          const pivotInset = op.type === 'porta-pivotante' ? Math.min(0.18, opW * 0.25) : 0;
+          const hingeX = (-opW / 2 + pivotInset) * op.hingeSide;
+
+          const swingPivot = new THREE.Group();
+          swingPivot.position.set(hingeX, leafH / 2, 0);
+          const leaf = new THREE.Mesh(new THREE.BoxGeometry(opW, leafH, 0.045), leafMat);
+          leaf.position.set((opW / 2 - pivotInset) * op.hingeSide, 0, 0);
+          swingPivot.add(leaf);
+          const openRotA = -(Math.PI / 2) * 0.88 * op.swingSide * op.hingeSide;
+          swingPivot.rotation.y = openRotA * initialOpen;
+          opGroup.add(swingPivot);
+
+          interactiveDoors.push({
+            x: opCenter.x,
+            z: opCenter.z,
+            triggerRadius: Math.max(DOOR_PROXIMITY_M, opW * 0.85),
+            kind: 'swing',
+            pivotA: swingPivot,
+            openRotA,
+            openFactor: initialOpen,
+          });
         }
-      } else if (op.type === 'vao-aberto') {
-        // Passagem aberta: sem folha
-      } else if (op.type === 'porta-dupla' || op.type === 'portao-duplo') {
-        const leafH = cmToMeters(Math.min(op.heightCm || DOOR_HEIGHT_CM, maxWallH));
-        const leafMat = op.type === 'portao-duplo' ? getGateMetalMat() : getDoorLeafMat();
-        const halfW = opW / 2;
-
-        const pivotA = new THREE.Group();
-        pivotA.position.set(-halfW, leafH / 2, 0);
-        const leafA = new THREE.Mesh(new THREE.BoxGeometry(halfW - 0.01, leafH, 0.045), leafMat);
-        leafA.position.set(halfW / 2, 0, 0);
-        pivotA.add(leafA);
-        const openRotA = -(Math.PI / 2) * 0.85 * op.swingSide;
-        pivotA.rotation.y = openRotA * initialOpen;
-        opGroup.add(pivotA);
-
-        const pivotB = new THREE.Group();
-        pivotB.position.set(halfW, leafH / 2, 0);
-        const leafB = new THREE.Mesh(new THREE.BoxGeometry(halfW - 0.01, leafH, 0.045), leafMat);
-        leafB.position.set(-halfW / 2, 0, 0);
-        pivotB.add(leafB);
-        const openRotB = (Math.PI / 2) * 0.85 * op.swingSide;
-        pivotB.rotation.y = openRotB * initialOpen;
-        opGroup.add(pivotB);
-
-        interactiveDoors.push({
-          x: opCenter.x,
-          z: opCenter.z,
-          triggerRadius,
-          kind: 'double',
-          pivotA,
-          pivotB,
-          openRotA,
-          openRotB,
-          openFactor: initialOpen,
-        });
-      } else if (op.type === 'porta-correr' || op.type === 'portao-correr') {
-        const leafH = cmToMeters(Math.min(op.heightCm || DOOR_HEIGHT_CM, maxWallH));
-        const leafMat = op.type === 'portao-correr' ? getGateMetalMat() : getWindowGlassMat();
-
-        // Folha fixa cobrindo metade do vão + folha móvel correndo rente à face da parede
-        const fixedLeaf = new THREE.Mesh(
-          new THREE.BoxGeometry(opW * 0.5, leafH, 0.045),
-          leafMat,
-        );
-        fixedLeaf.position.set(-opW * 0.25 * op.hingeSide, leafH / 2, 0);
-        opGroup.add(fixedLeaf);
-
-        const panel = new THREE.Mesh(
-          new THREE.BoxGeometry(opW * 0.52, leafH, 0.045),
-          leafMat,
-        );
-        const baseX = opW * 0.24 * op.hingeSide;
-        const slideDist = -opW * 0.48 * op.hingeSide;
-        panel.position.set(
-          baseX + slideDist * initialOpen,
-          leafH / 2,
-          (thicknessM / 2 + 0.025) * op.swingSide,
-        );
-        opGroup.add(panel);
-
-        interactiveDoors.push({
-          x: opCenter.x,
-          z: opCenter.z,
-          triggerRadius,
-          kind: 'slide',
-          panel,
-          baseX,
-          slideDist,
-          openFactor: initialOpen,
-        });
-      } else if (op.type === 'portao-garagem') {
-        const leafH = cmToMeters(Math.min(op.heightCm || 220, maxWallH));
-        const pivotA = new THREE.Group();
-        pivotA.position.set(0, leafH, 0);
-        const panel = new THREE.Mesh(
-          new THREE.BoxGeometry(opW, leafH, 0.06),
-          getGateMetalMat(),
-        );
-        panel.position.set(0, -leafH / 2, 0);
-        pivotA.add(panel);
-        const openRotA = -(Math.PI / 2) * 0.92;
-        pivotA.rotation.x = openRotA * initialOpen;
-        opGroup.add(pivotA);
-
-        interactiveDoors.push({
-          x: opCenter.x,
-          z: opCenter.z,
-          triggerRadius,
-          kind: 'garage',
-          pivotA,
-          openRotA,
-          openFactor: initialOpen,
-        });
-      } else {
-        // porta, porta-pivotante, portao-social
-        const leafH = cmToMeters(Math.min(op.heightCm || DOOR_HEIGHT_CM, maxWallH));
-        const leafMat = op.type === 'portao-social' ? getGateMetalMat() : getDoorLeafMat();
-        const pivotInset = op.type === 'porta-pivotante' ? Math.min(0.18, opW * 0.25) : 0;
-        const hingeX = (-opW / 2 + pivotInset) * op.hingeSide;
-
-        const swingPivot = new THREE.Group();
-        swingPivot.position.set(hingeX, leafH / 2, 0);
-        const leaf = new THREE.Mesh(new THREE.BoxGeometry(opW, leafH, 0.045), leafMat);
-        leaf.position.set((opW / 2 - pivotInset) * op.hingeSide, 0, 0);
-        swingPivot.add(leaf);
-        const openRotA = -(Math.PI / 2) * 0.88 * op.swingSide * op.hingeSide;
-        swingPivot.rotation.y = openRotA * initialOpen;
-        opGroup.add(swingPivot);
-
-        interactiveDoors.push({
-          x: opCenter.x,
-          z: opCenter.z,
-          triggerRadius,
-          kind: 'swing',
-          pivotA: swingPivot,
-          openRotA,
-          openFactor: initialOpen,
-        });
+        floorGroup.add(opGroup);
       }
-      group.add(opGroup);
+    }
+
+    // Móveis low-poly deste pavimento
+    for (const item of floor.furniture) {
+      const pos = toWorld3D({ x: item.x, y: item.y }, centerCm);
+      const meshGroup = buildFurnitureMesh(item);
+      meshGroup.position.set(pos.x, 0.01, pos.z);
+      floorGroup.add(meshGroup);
     }
   }
 
-  // Móveis low-poly em escala real
-  for (const item of project.furniture) {
-    const pos = toWorld3D({ x: item.x, y: item.y }, centerCm);
-    const meshGroup = buildFurnitureMesh(item);
-    meshGroup.position.set(pos.x, 0.01, pos.z);
-    group.add(meshGroup);
-  }
-
-  // Telhado visível em Maquete e por dentro em Passear (oculto em Corte)
+  // Telhado posicionado no topo do último andar (oculto em Corte)
   if (activeMode === 'maquete' || activeMode === 'passear') {
-    const roofGroup = buildRoofMesh({ ...project, roof }, centerCm);
+    const roofRefWalls =
+      topRenderedFloor.walls.length > 0 ? topRenderedFloor.walls : project.walls;
+    const roofRefRooms =
+      topRenderedFloor.rooms.length > 0 ? topRenderedFloor.rooms : project.rooms;
+    const roofGroup = buildRoofMesh(
+      {
+        walls: roofRefWalls,
+        rooms: roofRefRooms,
+        heightCm: topRenderedFloor.heightCm,
+        roof,
+      },
+      centerCm,
+      totalHeightM,
+    );
     if (roofGroup) {
       group.add(roofGroup);
     }
   }
 
-  return { group, interactiveDoors, solidSegments, sphere };
+  const adjustedSphere = {
+    ...sphere,
+    heightM: Math.max(sphere.heightM, totalHeightM),
+    radius: Math.max(
+      sphere.radius,
+      Math.hypot(sphere.widthM / 2, sphere.depthM / 2, totalHeightM / 2),
+    ),
+  };
+
+  return {
+    group,
+    interactiveDoors,
+    solidSegments: solidSegmentsByFloor[1] ?? [],
+    solidSegmentsByFloor,
+    floorElevationsM,
+    floorHeightsM,
+    stairZones,
+    sphere: adjustedSphere,
+  };
 }

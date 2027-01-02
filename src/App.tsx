@@ -95,13 +95,41 @@ export function App() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     let active = true;
-    void checkForAppUpdate().then((update) => {
-      if (active && update) {
-        setReadyUpdate(update);
+    let lastCheckAt = 0;
+
+    const runCheck = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastCheckAt < 30_000) return;
+      lastCheckAt = now;
+      void checkForAppUpdate().then((update) => {
+        if (active && update) {
+          setReadyUpdate(update);
+        }
+      });
+    };
+
+    runCheck(true);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        runCheck(false);
       }
-    });
+    };
+
+    const onAppStateChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ isActive?: boolean }>).detail;
+      if (detail?.isActive !== false) {
+        runCheck(false);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('appStateChange', onAppStateChange);
+
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('appStateChange', onAppStateChange);
     };
   }, []);
 

@@ -4,6 +4,7 @@ import { ArrowRight, Award, Download, FolderOpen, LayoutGrid, Plus, Trash2, Uplo
 import { FLOORPLAN_TEMPLATES } from '../data/templates';
 import { TemplatePreviewSvg } from './TemplatePreviewSvg';
 import { DriveBackupCard } from './DriveBackupCard';
+import { AppUpdateCard } from './AppUpdateCard';
 import { formatAreaM2 } from '../features/canvas/geometry';
 import { normalizeProject, salvarProjetoLocal } from '../db/localDb';
 import { useAppStore } from '../store/useAppStore';
@@ -380,6 +381,9 @@ export function AbaProjetos() {
           ))}
         </div>
       </section>
+
+      {/* Versão e atualização do aplicativo */}
+      <AppUpdateCard />
 
       {!Capacitor.isNativePlatform() && (
         <div className="pt-1 text-center">

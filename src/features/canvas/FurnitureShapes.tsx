@@ -500,6 +500,119 @@ function renderSymbol(
         </>
       );
 
+    case 'stair': {
+      if (variant === 'spiral') {
+        const r = Math.min(hw, hd);
+        return (
+          <>
+            <Circle x={0} y={0} radius={r} fill={fill} stroke={stroke} strokeWidth={2.2} />
+            {Array.from({ length: 8 }).map((_, i) => {
+              const a = (i * Math.PI) / 4;
+              return (
+                <Line
+                  key={i}
+                  points={[0, 0, Math.cos(a) * r, Math.sin(a) * r]}
+                  stroke={stroke}
+                  strokeWidth={1.6}
+                />
+              );
+            })}
+            <Circle x={0} y={0} radius={Math.max(8, r * 0.16)} fill={detail} />
+          </>
+        );
+      }
+      if (variant === 'l-shape') {
+        const legW = Math.min(w * 0.45, 95);
+        return (
+          <>
+            <Rect x={-hw} y={-hd} width={w} height={legW} fill={fill} stroke={stroke} strokeWidth={2.2} />
+            <Rect x={hw - legW} y={-hd} width={legW} height={d} fill={fill} stroke={stroke} strokeWidth={2.2} />
+            {Array.from({ length: 5 }).map((_, i) => {
+              const sx = -hw + ((i + 1) * (w - legW)) / 5;
+              return <Line key={`h-${i}`} points={[sx, -hd, sx, -hd + legW]} stroke={stroke} strokeWidth={1.5} />;
+            })}
+            {Array.from({ length: 5 }).map((_, i) => {
+              const sy = -hd + legW + ((i + 1) * (d - legW)) / 5;
+              return <Line key={`v-${i}`} points={[hw - legW, sy, hw, sy]} stroke={stroke} strokeWidth={1.5} />;
+            })}
+          </>
+        );
+      }
+      const steps = 10;
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={3} fill={fill} stroke={stroke} strokeWidth={2.2} />
+          {Array.from({ length: steps - 1 }).map((_, i) => {
+            const sx = -hw + ((i + 1) * w) / steps;
+            return <Line key={i} points={[sx, -hd, sx, hd]} stroke={stroke} strokeWidth={1.5} />;
+          })}
+          <Line points={[-hw + 14, 0, hw - 14, 0]} stroke={detail} strokeWidth={2} />
+        </>
+      );
+    }
+
+    case 'elevator':
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={4} fill={fill} stroke={stroke} strokeWidth={2.6} />
+          <Line points={[-hw, -hd, hw, hd]} stroke={stroke} strokeWidth={1.8} opacity={0.7} />
+          <Line points={[hw, -hd, -hw, hd]} stroke={stroke} strokeWidth={1.8} opacity={0.7} />
+          <Line points={[-hw * 0.45, hd, hw * 0.45, hd]} stroke={detail} strokeWidth={5} />
+        </>
+      );
+
+    case 'railing':
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={4} fill={fill} stroke={stroke} strokeWidth={2} />
+          <Line points={[-hw + 6, 0, hw - 6, 0]} stroke={stroke} strokeWidth={2.4} />
+          <Circle x={-hw + 8} y={0} radius={5} fill={detail} />
+          <Circle x={0} y={0} radius={5} fill={detail} />
+          <Circle x={hw - 8} y={0} radius={5} fill={detail} />
+        </>
+      );
+
+    case 'ceiling-item': {
+      if (variant === 'fan') {
+        const r = Math.min(hw, hd);
+        return (
+          <>
+            <Circle x={0} y={0} radius={r * 0.22} fill={fill} stroke={stroke} strokeWidth={2} />
+            {[0, 90, 180, 270].map((deg) => {
+              const rad = (deg * Math.PI) / 180;
+              return (
+                <Line
+                  key={deg}
+                  points={[0, 0, Math.cos(rad) * r * 0.92, Math.sin(rad) * r * 0.92]}
+                  stroke={stroke}
+                  strokeWidth={10}
+                  lineCap="round"
+                  opacity={0.7}
+                />
+              );
+            })}
+            <Circle x={0} y={0} radius={r * 0.14} fill="#E5C67E" stroke={stroke} strokeWidth={1.4} />
+          </>
+        );
+      }
+      if (variant === 'chandelier') {
+        const r = Math.min(hw, hd);
+        return (
+          <>
+            <Circle x={0} y={0} radius={r * 0.92} fill={fill} opacity={0.35} stroke={stroke} strokeWidth={2} dash={[6, 4]} />
+            <Circle x={0} y={0} radius={r * 0.42} fill="#FFE9B3" stroke={stroke} strokeWidth={1.8} />
+            <Circle x={0} y={0} radius={Math.max(4, r * 0.14)} fill={detail} />
+          </>
+        );
+      }
+      return (
+        <>
+          <Rect x={-hw} y={-hd} width={w} height={d} cornerRadius={6} fill={fill} stroke={stroke} strokeWidth={2} />
+          <Line points={[-hw + 10, hd - 5, hw - 10, hd - 5]} stroke="#5D8AA8" strokeWidth={3} />
+        </>
+      );
+    }
+
     default:
       return (
         <Rect

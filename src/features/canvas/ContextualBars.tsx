@@ -153,6 +153,7 @@ export function OpeningContextBar({
 interface RoomBarProps {
   room: Room;
   tema: 'papel' | 'escuro';
+  autoFocusName?: boolean;
   onUpdate: (updates: Partial<Pick<Room, 'name' | 'kind' | 'floorMaterial' | 'wallColor'>>) => void;
   onClose: () => void;
 }
@@ -160,6 +161,7 @@ interface RoomBarProps {
 export function RoomContextBar({
   room,
   tema,
+  autoFocusName = false,
   onUpdate,
   onClose,
 }: RoomBarProps) {
@@ -202,6 +204,7 @@ export function RoomContextBar({
           <input
             id="nome-comodo"
             type="text"
+            autoFocus={autoFocusName}
             value={currentDraft}
             maxLength={24}
             placeholder="Nome do cômodo"
