@@ -95,4 +95,10 @@ describe('furnitureCatalog — Expansão V1.2', () => {
       expect(findCatalogItem(id), `Novo item ausente: ${id}`).toBeDefined();
     }
   });
+
+  it('posiciona Pessoas e Animais logo nas primeiras abas e com rótulos em português', () => {
+    expect(FURNITURE_CATEGORIES.indexOf('pessoas')).toBeLessThanOrEqual(3);
+    expect(findCatalogItem('pessoa-gamer')?.name).toBe('Jogando no computador');
+    expect(findCatalogItem('pessoa-bike')?.name).toBe('Andando de bicicleta');
+  });
 });

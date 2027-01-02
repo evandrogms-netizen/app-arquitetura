@@ -11,7 +11,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 
 interface MoreToolsDrawerProps {
   open: boolean;
@@ -64,7 +64,7 @@ export function MoreToolsDrawer({
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-40 flex items-end justify-center">
-          <motion.button
+          <m.button
             type="button"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -73,7 +73,7 @@ export function MoreToolsDrawer({
             aria-label="Fechar menu"
             className="absolute inset-0 bg-black/40"
           />
-          <motion.div
+          <m.div
             role="dialog"
             aria-modal="true"
             aria-label="Mais opções da prancheta"
@@ -279,7 +279,7 @@ export function MoreToolsDrawer({
                 <span>Nova folha em branco</span>
               </button>
             </div>
-          </motion.div>
+          </m.div>
         </div>
       )}
     </AnimatePresence>

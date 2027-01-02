@@ -1,4 +1,4 @@
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import { BookOpen, Compass, FolderOpen, PenTool } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import type { AbaId } from '../types/app';
@@ -41,9 +41,10 @@ export function BottomNav() {
               }}
             >
               {ativa && (
-                <motion.span
-                  layoutId="indicador-aba-ativa"
-                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                <m.span
+                  initial={{ opacity: 0, scale: 0.92 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.16, ease: 'easeOut' }}
                   className="absolute inset-0 rounded-2xl"
                   style={{ backgroundColor: 'var(--primaria-suave)' }}
                   aria-hidden="true"

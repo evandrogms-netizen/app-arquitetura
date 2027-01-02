@@ -6,7 +6,8 @@ import {
   type FloorplanProject,
 } from '../types/floorplan';
 import { normalizeProject } from '../db/localDb';
-import { useFloorplanStore } from './useFloorplanStore';
+import { parseMetersInput, useFloorplanStore } from './useFloorplanStore';
+import { wallLength } from '../features/canvas/geometry';
 import { stepWalkPhysics, type WalkState } from '../features/maquete3d/walkPhysics';
 
 describe('múltiplos pavimentos (1º ao 4º andar)', () => {
@@ -32,6 +33,7 @@ describe('múltiplos pavimentos (1º ao 4º andar)', () => {
       ],
       past: [],
       future: [],
+      historyByFloor: {},
     });
   });
 
@@ -160,5 +162,60 @@ describe('múltiplos pavimentos (1º ao 4º andar)', () => {
     expect(useFloorplanStore.getState().walls).toHaveLength(1);
     expect(useFloorplanStore.getState().floors[1].walls).toHaveLength(1);
     expect(useFloorplanStore.getState().floors[0].walls).toHaveLength(1);
+  });
+
+  it('preserva histórico undo/redo separado por andar ao alternar entre pavimentos', () => {
+    useFloorplanStore.getState().addWall({ x: 0, y: 0 }, { x: 400, y: 0 });
+    useFloorplanStore.getState().addFloor(false);
+    useFloorplanStore.getState().addWall({ x: 0, y: 0 }, { x: 250, y: 0 });
+
+    // Troca para o 1º andar: histórico do 1º continua intacto
+    useFloorplanStore.getState().setActiveFloor(1);
+    expect(useFloorplanStore.getState().past).toHaveLength(1);
+    expect(useFloorplanStore.getState().walls).toHaveLength(1);
+
+    // Troca de volta para o 2º andar: histórico do 2º também continua intacto
+    useFloorplanStore.getState().setActiveFloor(2);
+    expect(useFloorplanStore.getState().past).toHaveLength(1);
+    expect(useFloorplanStore.getState().walls).toHaveLength(1);
+
+    // Desfaz apenas no 2º andar
+    useFloorplanStore.getState().undo();
+    expect(useFloorplanStore.getState().walls).toHaveLength(0);
+    useFloorplanStore.getState().setActiveFloor(1);
+    expect(useFloorplanStore.getState().walls).toHaveLength(1);
+  });
+
+  it('parseMetersInput aceita vírgula/ponto e limita entre 0,4 m e 30 m', () => {
+    expect(parseMetersInput('4,5')).toBeCloseTo(4.5, 3);
+    expect(parseMetersInput('4.50 m')).toBeCloseTo(4.5, 3);
+    expect(parseMetersInput('0.1')).toBeCloseTo(0.4, 3);
+    expect(parseMetersInput('99')).toBeCloseTo(30, 3);
+    expect(parseMetersInput('abc')).toBeNull();
+    expect(parseMetersInput('-2')).toBeNull();
+  });
+
+  it('resizeWallLength preserva o ângulo, move ponta conectada, limita aberturas e permite desfazer', () => {
+    const store = useFloorplanStore.getState();
+    store.addWall({ x: 0, y: 0 }, { x: 400, y: 0 });
+    store.addWall({ x: 400, y: 0 }, { x: 400, y: 300 });
+    const wall1 = useFloorplanStore.getState().walls[0];
+    const op = useFloorplanStore.getState().addOpeningOnWall(wall1.id, 320, 'porta');
+    expect(op).not.toBeNull();
+
+    // Encurta a parede de 400 cm para 200 cm: ângulo horizontal preservado, ponta conectada acompanha e porta é reposicionada
+    useFloorplanStore.getState().resizeWallLength(wall1.id, 200);
+    const updated1 = useFloorplanStore.getState().walls[0];
+    const updated2 = useFloorplanStore.getState().walls[1];
+    expect(wallLength(updated1)).toBeCloseTo(200, 1);
+    expect(updated1.end.y).toBe(0);
+    expect(updated2.start.x).toBeCloseTo(200, 1);
+
+    const clampedOp = useFloorplanStore.getState().openings[0];
+    expect(clampedOp.offsetCm + clampedOp.widthCm / 2).toBeLessThanOrEqual(200);
+
+    // Desfazer restaura o comprimento anterior
+    useFloorplanStore.getState().undo();
+    expect(wallLength(useFloorplanStore.getState().walls[0])).toBeCloseTo(400, 1);
   });
 });

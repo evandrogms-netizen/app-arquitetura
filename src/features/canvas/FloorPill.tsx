@@ -18,6 +18,7 @@ export function FloorPill({
   onRemoveTopFloor,
 }: FloorPillProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const canAdd = floors.length < MAX_FLOORS;
   const topLevel = floors[floors.length - 1]?.level ?? 1;
   const isOnRemovableTop = floors.length > 1 && activeFloor === topLevel;
@@ -49,6 +50,7 @@ export function FloorPill({
               type="button"
               onClick={() => {
                 setMenuOpen(false);
+                setConfirmDeleteOpen(false);
                 onSelectFloor(floor.level);
               }}
               aria-pressed={active}
@@ -56,7 +58,7 @@ export function FloorPill({
               className="numero-medida inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl px-2 text-xs font-bold transition active:scale-95"
               style={{
                 backgroundColor: active ? 'var(--primaria)' : 'transparent',
-                color: active ? '#FFFFFF' : 'var(--texto-suave)',
+                color: active ? 'var(--primaria-texto)' : 'var(--texto-suave)',
               }}
             >
               {floor.level}º
@@ -68,7 +70,10 @@ export function FloorPill({
           <button
             id="botao-adicionar-andar"
             type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
+            onClick={() => {
+              setConfirmDeleteOpen(false);
+              setMenuOpen((prev) => !prev);
+            }}
             aria-expanded={menuOpen}
             aria-label="Adicionar andar"
             className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap transition active:scale-95"
@@ -88,17 +93,66 @@ export function FloorPill({
             type="button"
             onClick={() => {
               setMenuOpen(false);
-              onRemoveTopFloor();
+              setConfirmDeleteOpen((prev) => !prev);
             }}
+            aria-expanded={confirmDeleteOpen}
             aria-label={`Apagar ${topLevel}º andar`}
             title={`Apagar ${topLevel}º andar`}
             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition active:scale-95"
-            style={{ color: 'var(--terracota)' }}
+            style={{
+              backgroundColor: confirmDeleteOpen ? 'var(--terracota-suave)' : 'transparent',
+              color: 'var(--terracota)',
+            }}
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
           </button>
         )}
       </div>
+
+      {confirmDeleteOpen && isOnRemovableTop && (
+        <div
+          className="card-papel flex w-64 flex-col gap-2 rounded-2xl p-3 shadow-lg"
+          role="dialog"
+          aria-label={`Confirmar exclusão do ${topLevel}º andar`}
+        >
+          <p className="text-xs font-bold" style={{ color: 'var(--texto)' }}>
+            Apagar o {topLevel}º andar?
+          </p>
+          <p className="text-[11px] leading-snug" style={{ color: 'var(--texto-suave)' }}>
+            As paredes e móveis deste andar serão removidos.
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              id="botao-cancelar-apagar-andar"
+              type="button"
+              onClick={() => setConfirmDeleteOpen(false)}
+              className="min-h-[44px] rounded-xl border px-2 text-xs font-bold transition active:scale-95"
+              style={{
+                backgroundColor: 'var(--bg-app)',
+                borderColor: 'var(--borda)',
+                color: 'var(--texto)',
+              }}
+            >
+              Cancelar
+            </button>
+            <button
+              id="botao-confirmar-apagar-andar"
+              type="button"
+              onClick={() => {
+                setConfirmDeleteOpen(false);
+                onRemoveTopFloor();
+              }}
+              className="min-h-[44px] rounded-xl px-2 text-xs font-bold transition active:scale-95"
+              style={{
+                backgroundColor: 'var(--terracota)',
+                color: '#FFFFFF',
+              }}
+            >
+              Apagar
+            </button>
+          </div>
+        </div>
+      )}
 
       {menuOpen && canAdd && (
         <div

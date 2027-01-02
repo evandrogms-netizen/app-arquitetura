@@ -5,6 +5,7 @@ import {
   Eye,
   Feather,
   MapPin,
+  Shirt,
   User,
   Zap,
 } from 'lucide-react';
@@ -16,6 +17,14 @@ import {
 } from '../../types/floorplan';
 import { getFloorplanBounds, polygonCentroid } from '../canvas/geometry';
 import { toWorld3D } from './sceneMath';
+import {
+  applyJoystickCurve,
+  AVATAR_CAP_PRESETS,
+  AVATAR_HAIR_PRESETS,
+  AVATAR_SHIRT_PRESETS,
+  DEFAULT_AVATAR_COLORS,
+  type AvatarColors,
+} from './walkPhysics';
 
 export interface PlayerPose2D {
   x: number;
@@ -33,12 +42,14 @@ interface WalkHudProps {
   running: boolean;
   flying: boolean;
   isDark: boolean;
+  avatarColors?: AvatarColors;
+  onChangeAvatarColors?: (next: AvatarColors) => void;
   onToggleCamera: () => void;
   onToggleRun: () => void;
   onToggleFly: () => void;
   onJumpChange: (pressed: boolean) => void;
   onDescendChange: (pressed: boolean) => void;
-  onMoveInput: (moveX: number, moveForward: number) => void;
+  onMoveInput: (moveX: number, moveForward: number, autoSprint?: boolean) => void;
   onLookDelta: (deltaYawRad: number, deltaPitchRad: number) => void;
   onPinchZoom: (deltaDistM: number) => void;
   onTeleport: (target: { x: number; z: number }, floorLevel?: FloorLevelNumber) => void;
@@ -56,6 +67,8 @@ export function WalkHud({
   running,
   flying,
   isDark,
+  avatarColors = DEFAULT_AVATAR_COLORS,
+  onChangeAvatarColors,
   onToggleCamera,
   onToggleRun,
   onToggleFly,
@@ -66,18 +79,15 @@ export function WalkHud({
   onPinchZoom,
   onTeleport,
 }: WalkHudProps) {
-  const [joyVisual, setJoyVisual] = useState<{
-    active: boolean;
-    originX: number;
-    originY: number;
-    dx: number;
-    dy: number;
-  }>({ active: false, originX: 0, originY: 0, dx: 0, dy: 0 });
+  const [joyActive, setJoyActive] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [styleOpen, setStyleOpen] = useState(false);
 
   const joyPointerId = useRef<number | null>(null);
   const joyOrigin = useRef({ x: 0, y: 0 });
-  const joyMoveRef = useRef({ x: 0, y: 0 });
+  const joyMoveRef = useRef({ x: 0, y: 0, autoSprint: false });
+  const joyBaseRef = useRef<HTMLDivElement | null>(null);
+  const joyKnobRef = useRef<HTMLDivElement | null>(null);
 
   const lookPointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const lastPinchDist = useRef<number | null>(null);
@@ -101,7 +111,7 @@ export function WalkHud({
     };
   }, [running, onMoveInput, onJumpChange, onDescendChange, onToggleRun]);
 
-  // Combina entrada do joystick e do teclado (WASD / Setas)
+  // Combina entrada do joystick (com zona morta + curva suave + auto-corrida) e teclado (WASD / Setas)
   const syncMove = (keySet: Set<string>) => {
     let kx = 0;
     let kf = 0;
@@ -112,9 +122,11 @@ export function WalkHud({
 
     const jx = joyMoveRef.current.x;
     const jf = joyMoveRef.current.y;
-    const mx = Math.abs(jx) > 0.01 ? jx : kx;
-    const mf = Math.abs(jf) > 0.01 ? jf : kf;
-    callbacksRef.current.onMoveInput(mx, mf);
+    const usingJoy = joyPointerId.current !== null && (Math.abs(jx) > 0 || Math.abs(jf) > 0);
+    const mx = usingJoy ? jx : kx;
+    const mf = usingJoy ? jf : kf;
+    const autoSprint = usingJoy ? joyMoveRef.current.autoSprint : false;
+    callbacksRef.current.onMoveInput(mx, mf, autoSprint);
   };
 
   // Suporte completo no PC: WASD / Setas + Shift + Espaço + Q/C (descer ao voar)
@@ -163,8 +175,10 @@ export function WalkHud({
     const handleBlur = () => {
       keysRef.current.clear();
       joyPointerId.current = null;
-      joyMoveRef.current = { x: 0, y: 0 };
-      setJoyVisual({ active: false, originX: 0, originY: 0, dx: 0, dy: 0 });
+      joyMoveRef.current = { x: 0, y: 0, autoSprint: false };
+      setJoyActive(false);
+      if (joyBaseRef.current) joyBaseRef.current.style.opacity = '0';
+      if (joyKnobRef.current) joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
       lookPointers.current.clear();
       lastPinchDist.current = null;
       if (shiftActivatedRunRef.current) {
@@ -173,7 +187,7 @@ export function WalkHud({
           callbacksRef.current.onToggleRun();
         }
       }
-      callbacksRef.current.onMoveInput(0, 0);
+      callbacksRef.current.onMoveInput(0, 0, false);
       callbacksRef.current.onJumpChange(false);
       callbacksRef.current.onDescendChange(false);
     };
@@ -254,19 +268,21 @@ export function WalkHud({
     `${playerCmX + fx * coneLen - rx * coneHalfW},${playerCmY + fy * coneLen - ry * coneHalfW}`,
   ].join(' ');
 
-  // Handlers do Joystick flutuante (metade esquerda)
+  // Handlers do Joystick flutuante (metade esquerda) — ZERO re-render do React durante o arraste!
   const onJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (joyPointerId.current !== null) return;
     joyPointerId.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     joyOrigin.current = { x: e.clientX, y: e.clientY };
-    setJoyVisual({
-      active: true,
-      originX: e.clientX,
-      originY: e.clientY,
-      dx: 0,
-      dy: 0,
-    });
+    joyMoveRef.current = { x: 0, y: 0, autoSprint: false };
+    setJoyActive(true);
+    if (joyBaseRef.current) {
+      joyBaseRef.current.style.transform = `translate3d(${e.clientX - 54}px, ${e.clientY - 54}px, 0px)`;
+      joyBaseRef.current.style.opacity = '1';
+    }
+    if (joyKnobRef.current) {
+      joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+    }
   };
 
   const onJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -278,26 +294,23 @@ export function WalkHud({
     const dx = rawDx * scale;
     const dy = rawDy * scale;
 
-    joyMoveRef.current = {
-      x: dx / JOY_RADIUS,
-      y: -dy / JOY_RADIUS, // para cima = frente (+1)
-    };
+    if (joyKnobRef.current) {
+      joyKnobRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0px)`;
+    }
+
+    const curved = applyJoystickCurve(rawDx / JOY_RADIUS, -rawDy / JOY_RADIUS);
+    joyMoveRef.current = curved;
     syncMove(keysRef.current);
-    setJoyVisual({
-      active: true,
-      originX: joyOrigin.current.x,
-      originY: joyOrigin.current.y,
-      dx,
-      dy,
-    });
   };
 
   const onJoyUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== joyPointerId.current) return;
     joyPointerId.current = null;
-    joyMoveRef.current = { x: 0, y: 0 };
+    joyMoveRef.current = { x: 0, y: 0, autoSprint: false };
     syncMove(keysRef.current);
-    setJoyVisual((prev) => ({ ...prev, active: false, dx: 0, dy: 0 }));
+    setJoyActive(false);
+    if (joyBaseRef.current) joyBaseRef.current.style.opacity = '0';
+    if (joyKnobRef.current) joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
   };
 
   const computeTwoPointerDist = () => {
@@ -348,13 +361,12 @@ export function WalkHud({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 select-none">
-      {/* Metade esquerda: Joystick flutuante dinâmico */}
+      {/* Metade esquerda: Joystick flutuante até a borda inferior (abaixo dos botões flutuantes) */}
       <div
-        className="pointer-events-auto absolute left-0 w-1/2"
+        className="pointer-events-auto absolute bottom-0 left-0 w-1/2"
         style={{
           touchAction: 'none',
           top: 'max(3.5rem, calc(env(safe-area-inset-top, 0px) + 3.25rem))',
-          bottom: 'max(5rem, calc(env(safe-area-inset-bottom, 0px) + 4.5rem))',
         }}
         onPointerDown={onJoyDown}
         onPointerMove={onJoyMove}
@@ -363,13 +375,12 @@ export function WalkHud({
         aria-label="Controle para andar"
       />
 
-      {/* Metade direita: Olhar 360° e pinça para aproximar */}
+      {/* Metade direita: Olhar 360° e pinça até a borda inferior (abaixo dos botões flutuantes) */}
       <div
-        className="pointer-events-auto absolute right-0 w-1/2"
+        className="pointer-events-auto absolute right-0 bottom-0 w-1/2"
         style={{
           touchAction: 'none',
           top: 'max(3.5rem, calc(env(safe-area-inset-top, 0px) + 3.25rem))',
-          bottom: 'max(5rem, calc(env(safe-area-inset-bottom, 0px) + 4.5rem))',
         }}
         onPointerDown={onLookDown}
         onPointerMove={onLookMove}
@@ -378,33 +389,32 @@ export function WalkHud({
         aria-label="Arraste para olhar ao redor"
       />
 
-      {/* Visual do joystick flutuante (aparece onde o polegar tocou) */}
-      {joyVisual.active && (
+      {/* Visual do joystick flutuante (atualizado direto via refs DOM, 0 re-renders no arraste) */}
+      <div
+        ref={joyBaseRef}
+        className="pointer-events-none fixed top-0 left-0 z-30 flex items-center justify-center rounded-full border-2 will-change-transform"
+        style={{
+          width: 108,
+          height: 108,
+          opacity: 0,
+          backgroundColor: 'rgba(29, 78, 107, 0.22)',
+          borderColor: 'rgba(255, 255, 255, 0.72)',
+          backdropFilter: 'blur(4px)',
+          transition: 'opacity 90ms ease',
+        }}
+      >
         <div
-          className="pointer-events-none fixed z-30 flex items-center justify-center rounded-full border-2"
+          ref={joyKnobRef}
+          className="h-12 w-12 rounded-full border-2 shadow-lg will-change-transform"
           style={{
-            left: joyVisual.originX - 54,
-            top: joyVisual.originY - 54,
-            width: 108,
-            height: 108,
-            backgroundColor: 'rgba(29, 78, 107, 0.22)',
-            borderColor: 'rgba(255, 255, 255, 0.72)',
-            backdropFilter: 'blur(4px)',
+            backgroundColor: 'rgba(255, 255, 255, 0.92)',
+            borderColor: '#1D4E6B',
           }}
-        >
-          <div
-            className="h-12 w-12 rounded-full border-2 shadow-lg"
-            style={{
-              transform: `translate(${joyVisual.dx}px, ${joyVisual.dy}px)`,
-              backgroundColor: 'rgba(255, 255, 255, 0.9)',
-              borderColor: '#1D4E6B',
-            }}
-          />
-        </div>
-      )}
+        />
+      </div>
 
       {/* Guia discreto no lado esquerdo quando parado */}
-      {!joyVisual.active && (
+      {!joyActive && (
         <div
           className="pointer-events-none fixed z-20 flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed opacity-55"
           style={{
@@ -489,7 +499,7 @@ export function WalkHud({
                   className="numero-medida inline-flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl px-1.5 text-[11px] font-bold transition active:scale-95"
                   style={{
                     backgroundColor: selected ? 'var(--primaria)' : 'transparent',
-                    color: selected ? '#FFFFFF' : 'var(--texto-suave)',
+                    color: selected ? 'var(--primaria-texto)' : 'var(--texto-suave)',
                   }}
                 >
                   {f.level}º
@@ -521,7 +531,7 @@ export function WalkHud({
                       className="numero-medida inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl px-1.5 text-[11px] font-bold transition active:scale-95"
                       style={{
                         backgroundColor: selected ? 'var(--primaria)' : 'var(--bg-app)',
-                        color: selected ? '#FFFFFF' : 'var(--texto-suave)',
+                        color: selected ? 'var(--primaria-texto)' : 'var(--texto-suave)',
                       }}
                     >
                       {f.level}º
@@ -569,7 +579,138 @@ export function WalkHud({
           right: 'max(0.75rem, env(safe-area-inset-right, 0px))',
         }}
       >
+        {styleOpen && onChangeAvatarColors && (
+          <div
+            role="dialog"
+            aria-label="Visual do arquiteto"
+            className="card-papel flex w-[250px] max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-2xl border p-3 shadow-xl backdrop-blur-md"
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--bg-superficie) 96%, transparent)',
+              borderColor: 'var(--borda-forte)',
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-extrabold" style={{ color: 'var(--texto)' }}>
+                Visual do arquiteto
+              </span>
+              <button
+                type="button"
+                onClick={() => setStyleOpen(false)}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-xs font-bold transition active:scale-95"
+                style={{ color: 'var(--primaria)' }}
+              >
+                Pronto
+              </button>
+            </div>
+
+            <div>
+              <p className="mb-1 text-[11px] font-bold" style={{ color: 'var(--texto-suave)' }}>
+                Camisa
+              </p>
+              <div className="grid grid-cols-6 gap-1">
+                {AVATAR_SHIRT_PRESETS.map((swatch) => {
+                  const selected = avatarColors.shirt.toLowerCase() === swatch.hex.toLowerCase();
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      onClick={() => onChangeAvatarColors({ ...avatarColors, shirt: swatch.hex })}
+                      aria-label={`Camisa ${swatch.label}`}
+                      aria-pressed={selected}
+                      className="flex h-11 w-full items-center justify-center rounded-xl transition active:scale-95"
+                      style={{
+                        backgroundColor: swatch.hex,
+                        border: selected
+                          ? '3px solid var(--texto)'
+                          : '1px solid rgba(0,0,0,0.18)',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-1 text-[11px] font-bold" style={{ color: 'var(--texto-suave)' }}>
+                Boné
+              </p>
+              <div className="grid grid-cols-6 gap-1">
+                {AVATAR_CAP_PRESETS.map((swatch) => {
+                  const selected = avatarColors.cap.toLowerCase() === swatch.hex.toLowerCase();
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      onClick={() => onChangeAvatarColors({ ...avatarColors, cap: swatch.hex })}
+                      aria-label={`Boné ${swatch.label}`}
+                      aria-pressed={selected}
+                      className="flex h-11 w-full items-center justify-center rounded-xl transition active:scale-95"
+                      style={{
+                        backgroundColor: swatch.hex,
+                        border: selected
+                          ? '3px solid var(--texto)'
+                          : '1px solid rgba(0,0,0,0.18)',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-1 text-[11px] font-bold" style={{ color: 'var(--texto-suave)' }}>
+                Cabelo
+              </p>
+              <div className="grid grid-cols-6 gap-1">
+                {AVATAR_HAIR_PRESETS.map((swatch) => {
+                  const selected = avatarColors.hair.toLowerCase() === swatch.hex.toLowerCase();
+                  return (
+                    <button
+                      key={swatch.hex}
+                      type="button"
+                      onClick={() => onChangeAvatarColors({ ...avatarColors, hair: swatch.hex })}
+                      aria-label={`Cabelo ${swatch.label}`}
+                      aria-pressed={selected}
+                      className="flex h-11 w-full items-center justify-center rounded-xl transition active:scale-95"
+                      style={{
+                        backgroundColor: swatch.hex,
+                        border: selected
+                          ? '3px solid var(--texto)'
+                          : '1px solid rgba(0,0,0,0.18)',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center gap-1.5">
+          {onChangeAvatarColors && (
+            <button
+              id="botao-visual-arquiteto-3d"
+              type="button"
+              onClick={() => {
+                setMapOpen(false);
+                setStyleOpen((v) => !v);
+              }}
+              aria-pressed={styleOpen}
+              aria-label="Visual do arquiteto"
+              title="Visual do arquiteto"
+              className="flex h-11 w-11 items-center justify-center rounded-2xl border shadow-md backdrop-blur-md transition active:scale-95"
+              style={{
+                backgroundColor: styleOpen
+                  ? 'var(--primaria)'
+                  : 'color-mix(in srgb, var(--bg-superficie) 88%, transparent)',
+                borderColor: styleOpen ? 'var(--primaria)' : 'var(--borda-forte)',
+                color: styleOpen ? 'var(--primaria-texto)' : 'var(--texto)',
+              }}
+            >
+              <Shirt className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </button>
+          )}
+
           <button
             id="botao-voar-3d"
             type="button"

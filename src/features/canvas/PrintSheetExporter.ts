@@ -1,6 +1,9 @@
 import {
   getFloorMaterialInfo,
+  getProjectFloors,
   isWindowOpening,
+  type FloorLevel,
+  type FloorLevelNumber,
   type FloorplanProject,
   type FurnitureItem,
   type Opening,
@@ -18,6 +21,7 @@ import {
   wallLength,
 } from './geometry';
 import { slugifyFileName } from '../../utils/text';
+import { buildSimplePdfBlob, dataUrlToBytes, type PdfJpegPage } from '../../utils/simplePdf';
 import {
   saveBlobToDeviceFolder,
   saveOrShareBlob,
@@ -25,11 +29,12 @@ import {
 } from '../../utils/shareFile';
 
 export type SheetStyle = 'papel' | 'blueprint';
+export type PrintFloorSelection = FloorLevelNumber | 'all';
 
 const SHEET_W = 2400;
 const SHEET_H = 1600;
 
-function drawFurnitureOnCtx(
+export function drawFurnitureOnCtx(
   ctx: CanvasRenderingContext2D,
   item: FurnitureItem,
   strokeColor: string,
@@ -37,6 +42,8 @@ function drawFurnitureOnCtx(
 ) {
   const catalog = findCatalogItem(item.catalogId);
   const shape = catalog?.shape ?? 'small-table';
+  const variant = catalog?.variant ?? '';
+  const idLower = item.catalogId.toLowerCase();
   const fill = item.color ?? catalog?.defaultColor ?? '#DED7CB';
   const hw = item.widthCm / 2;
   const hd = item.depthCm / 2;
@@ -48,7 +55,113 @@ function drawFurnitureOnCtx(
   ctx.strokeStyle = strokeColor;
   ctx.fillStyle = fill;
 
-  if (shape === 'tree' || shape === 'bush') {
+  if (shape === 'stair') {
+    if (variant === 'spiral') {
+      const r = Math.min(hw, hd);
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      const steps = 10;
+      for (let i = 0; i < steps; i++) {
+        const a = (i * Math.PI * 2) / steps;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        ctx.stroke();
+      }
+      ctx.fillStyle = detailColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(8, r * 0.16), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (variant === 'l') {
+      ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm * 0.45);
+      ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm * 0.45);
+      ctx.fillRect(hw - item.widthCm * 0.45, -hd, item.widthCm * 0.45, item.depthCm);
+      ctx.strokeRect(hw - item.widthCm * 0.45, -hd, item.widthCm * 0.45, item.depthCm);
+      for (let i = 1; i <= 4; i++) {
+        const sx = -hw + (i * item.widthCm * 0.55) / 5;
+        ctx.beginPath();
+        ctx.moveTo(sx, -hd);
+        ctx.lineTo(sx, -hd + item.depthCm * 0.45);
+        ctx.stroke();
+      }
+      for (let i = 1; i <= 4; i++) {
+        const sy = -hd + item.depthCm * 0.45 + (i * item.depthCm * 0.55) / 5;
+        ctx.beginPath();
+        ctx.moveTo(hw - item.widthCm * 0.45, sy);
+        ctx.lineTo(hw, sy);
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+      ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+      const count = Math.max(5, Math.min(12, Math.round(item.depthCm / 26)));
+      for (let i = 1; i < count; i++) {
+        const sy = -hd + (i * item.depthCm) / count;
+        ctx.beginPath();
+        ctx.moveTo(-hw, sy);
+        ctx.lineTo(hw, sy);
+        ctx.stroke();
+      }
+      // Seta de subida
+      ctx.beginPath();
+      ctx.moveTo(0, hd - 16);
+      ctx.lineTo(0, -hd + 16);
+      ctx.lineTo(-10, -hd + 28);
+      ctx.moveTo(0, -hd + 16);
+      ctx.lineTo(10, -hd + 28);
+      ctx.stroke();
+    }
+  } else if (shape === 'elevator') {
+    ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.strokeRect(-hw + 12, -hd + 12, item.widthCm - 24, item.depthCm - 24);
+    ctx.beginPath();
+    ctx.moveTo(-hw + 12, -hd + 12);
+    ctx.lineTo(hw - 12, hd - 12);
+    ctx.moveTo(hw - 12, -hd + 12);
+    ctx.lineTo(-hw + 12, hd - 12);
+    ctx.stroke();
+  } else if (shape === 'sports' || idLower.includes('quadra')) {
+    ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-hw + 18, -hd + 18, item.widthCm - 36, item.depthCm - 36);
+    ctx.beginPath();
+    ctx.moveTo(0, -hd + 18);
+    ctx.lineTo(0, hd - 18);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.min(hw, hd) * 0.28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeRect(-hw + 18, -hd * 0.42, item.widthCm * 0.14, item.depthCm * 0.42);
+    ctx.strokeRect(hw - 18 - item.widthCm * 0.14, -hd * 0.42, item.widthCm * 0.14, item.depthCm * 0.42);
+  } else if (shape === 'ceiling-item') {
+    const r = Math.min(hw, hd);
+    if (idLower.includes('ventilador')) {
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.rotate((i * Math.PI) / 2);
+        ctx.fillRect(-10, -r * 0.92, 20, r * 0.8);
+        ctx.strokeRect(-10, -r * 0.92, 20, r * 0.8);
+        ctx.restore();
+      }
+      ctx.fillStyle = detailColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(8, r * 0.22), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (shape === 'tree' || shape === 'bush') {
     const r = Math.min(hw, hd);
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -75,23 +188,31 @@ function drawFurnitureOnCtx(
     ctx.moveTo(-hw + 45, 0);
     ctx.lineTo(hw - 45, 0);
     ctx.stroke();
-  } else if (shape === 'bed-single' || shape === 'bed-double') {
+  } else if (shape === 'bed-single' || shape === 'bed-double' || shape === 'bed-bunk') {
     ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
     ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
     ctx.fillStyle = '#FFFFFF';
-    if (shape === 'bed-single') {
-      ctx.fillRect(-hw + 14, -hd + 10, 34, item.depthCm - 20);
-      ctx.strokeRect(-hw + 14, -hd + 10, 34, item.depthCm - 20);
-    } else {
+    if (shape === 'bed-double') {
       ctx.fillRect(-hw + 14, -hd + 12, 34, hd - 18);
       ctx.strokeRect(-hw + 14, -hd + 12, 34, hd - 18);
       ctx.fillRect(-hw + 14, 6, 34, hd - 18);
       ctx.strokeRect(-hw + 14, 6, 34, hd - 18);
+    } else {
+      ctx.fillRect(-hw + 14, -hd + 10, 34, item.depthCm - 20);
+      ctx.strokeRect(-hw + 14, -hd + 10, 34, item.depthCm - 20);
     }
     ctx.beginPath();
     ctx.moveTo(-hw + 62, -hd);
     ctx.lineTo(-hw + 62, hd);
     ctx.stroke();
+    if (shape === 'bed-bunk') {
+      // Escada lateral do beliche
+      ctx.strokeRect(hw - 42, hd - 10, 34, 14);
+      ctx.beginPath();
+      ctx.moveTo(-hw + 62, -hd);
+      ctx.lineTo(hw, hd);
+      ctx.stroke();
+    }
   } else if (shape === 'car') {
     ctx.fillRect(-hw, -hd + 4, item.widthCm, item.depthCm - 8);
     ctx.strokeRect(-hw, -hd + 4, item.widthCm, item.depthCm - 8);
@@ -117,11 +238,64 @@ function drawFurnitureOnCtx(
     ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.fillStyle = fill;
     ctx.beginPath(); ctx.arc(0, 0, Math.max(8, r - 14), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  } else if (shape === 'game-table' && catalog?.variant === 'trampoline') {
-    const r = Math.min(hw, hd);
-    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#2E353B';
-    ctx.beginPath(); ctx.arc(0, 0, Math.max(10, r - 18), 0, Math.PI * 2); ctx.fill();
+  } else if (shape === 'game-table') {
+    if (variant === 'trampoline') {
+      const r = Math.min(hw, hd);
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#2E353B';
+      ctx.beginPath(); ctx.arc(0, 0, Math.max(10, r - 18), 0, Math.PI * 2); ctx.fill();
+    } else if (idLower.includes('fliperama')) {
+      ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+      ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+      ctx.fillStyle = '#2B2D2F';
+      ctx.fillRect(-hw + 10, -hd + 10, item.widthCm - 20, item.depthCm * 0.45);
+      ctx.fillStyle = '#D95D39';
+      ctx.beginPath();
+      ctx.arc(-hw * 0.3, hd * 0.45, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(hw * 0.35, hd * 0.45, 6, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Mesa de sinuca / totó
+      ctx.fillStyle = '#7A5438';
+      ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+      ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+      ctx.fillStyle = fill;
+      ctx.fillRect(-hw + 14, -hd + 14, item.widthCm - 28, item.depthCm - 28);
+      ctx.strokeRect(-hw + 14, -hd + 14, item.widthCm - 28, item.depthCm - 28);
+      ctx.beginPath();
+      ctx.moveTo(0, -hd + 14);
+      ctx.lineTo(0, hd - 14);
+      ctx.stroke();
+    }
+  } else if (idLower.includes('lareira')) {
+    ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.fillStyle = '#D95D39';
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.min(hw, hd) * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (idLower.includes('casa-arvore')) {
+    ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+    for (let i = 1; i < 4; i++) {
+      const lx = -hw + (i * item.widthCm) / 4;
+      ctx.beginPath(); ctx.moveTo(lx, -hd); ctx.lineTo(lx, hd); ctx.stroke();
+    }
+    ctx.strokeRect(-hw + 10, -hd + 10, item.widthCm - 20, item.depthCm - 20);
+  } else if (idLower.includes('escorregador') || idLower.includes('cascata')) {
+    ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.strokeRect(-hw, -hd, item.widthCm, item.depthCm);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-hw + 12, 0);
+    ctx.lineTo(hw - 12, 0);
+    ctx.lineTo(hw - 26, -12);
+    ctx.moveTo(hw - 12, 0);
+    ctx.lineTo(hw - 26, 12);
+    ctx.stroke();
   } else if (shape === 'person') {
     ctx.beginPath();
     ctx.ellipse(0, 0, hw, hd, 0, 0, Math.PI * 2);
@@ -132,7 +306,7 @@ function drawFurnitureOnCtx(
     ctx.fill(); ctx.stroke();
   } else if (shape === 'rug' || shape === 'bath-rug') {
     ctx.globalAlpha = 0.88;
-    if (catalog?.variant === 'round') {
+    if (variant === 'round') {
       ctx.beginPath(); ctx.arc(0, 0, Math.min(hw, hd), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     } else {
       ctx.fillRect(-hw, -hd, item.widthCm, item.depthCm);
@@ -158,7 +332,7 @@ function drawFurnitureOnCtx(
       ctx.fillRect(-hw, -hd, item.widthCm, 20);
       ctx.globalAlpha = 1;
       ctx.strokeRect(-hw, -hd, item.widthCm, 20);
-    } else if (shape === 'roof-detail' || shape === 'instrument' || shape === 'sports' || shape === 'pet' || shape === 'moto' || shape === 'boat' || shape === 'decor' || shape === 'fountain' || shape === 'bed-bunk') {
+    } else if (shape === 'roof-detail' || shape === 'instrument' || shape === 'pet' || shape === 'moto' || shape === 'boat' || shape === 'decor' || shape === 'fountain') {
       ctx.beginPath(); ctx.moveTo(-hw + 8, 0); ctx.lineTo(hw - 8, 0); ctx.stroke();
     }
   }
@@ -284,10 +458,25 @@ export function drawOpeningOnCtx(
   ctx.restore();
 }
 
+export function buildFloorSheetProject(
+  project: FloorplanProject,
+  floor: FloorLevel,
+): FloorplanProject {
+  return {
+    ...project,
+    heightCm: floor.heightCm,
+    walls: floor.walls,
+    openings: floor.openings,
+    rooms: floor.rooms,
+    furniture: floor.furniture,
+  };
+}
+
 export function renderPrintSheetCanvas(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorLabel?: string,
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = SHEET_W;
@@ -444,7 +633,11 @@ export function renderPrintSheetCanvas(
   ctx.fillStyle = terracotta;
   ctx.font = 'bold 24px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('TRAÇOLAB · PLANTA BAIXA', 110, 122);
+  ctx.fillText(
+    floorLabel ? `TRAÇOLAB · PLANTA BAIXA · ${floorLabel.toUpperCase()}` : 'TRAÇOLAB · PLANTA BAIXA',
+    110,
+    122,
+  );
 
   // Barra de escala gráfica no canto inferior esquerdo
   const barY = SHEET_H - 135;
@@ -533,17 +726,36 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+function resolveSelectedFloors(
+  project: FloorplanProject,
+  selection: PrintFloorSelection = 'all',
+): FloorLevel[] {
+  const all = getProjectFloors(project);
+  if (selection === 'all') return all;
+  return [all.find((f) => f.level === selection) ?? all[0]];
+}
+
 export async function downloadPrintSheetPng(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: FloorLevelNumber = 1,
 ): Promise<NativeSaveOutcome> {
-  const canvas = renderPrintSheetCanvas(project, authorName, style);
+  const floors = getProjectFloors(project);
+  const targetFloor = floors.find((f) => f.level === floorSelection) ?? floors[0];
+  const floorLabel = floors.length > 1 ? `${targetFloor.level}º andar` : undefined;
+  const canvas = renderPrintSheetCanvas(
+    buildFloorSheetProject(project, targetFloor),
+    authorName,
+    style,
+    floorLabel,
+  );
   try {
     const blob = await canvasToPngBlob(canvas);
-    const fileName = `tracolab-${slugifyFileName(project.nome)}.png`;
+    const suffix = floors.length > 1 ? `-${targetFloor.level}andar` : '';
+    const fileName = `tracolab-${slugifyFileName(project.nome)}${suffix}.png`;
     return await saveBlobToDeviceFolder(blob, fileName, 'gallery', {
-      title: `TraçoLab — ${project.nome}`,
+      title: `TraçoLab — ${project.nome}${floorLabel ? ` (${floorLabel})` : ''}`,
       text: `Planta criada por ${authorName || 'Autor livre'} no TraçoLab`,
       dialogTitle: 'Salvar ou compartilhar imagem',
     });
@@ -557,27 +769,43 @@ export async function buildPrintSheetPdfBlob(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: PrintFloorSelection = 'all',
 ): Promise<{ blob: Blob; fileName: string; mimeType: 'application/pdf' }> {
-  const { jsPDF } = await import('jspdf');
-  const canvas = renderPrintSheetCanvas(project, authorName, style);
-  let imgData: string;
-  try {
-    imgData = canvas.toDataURL('image/png');
-  } finally {
-    canvas.width = 0;
-    canvas.height = 0;
+  const allFloors = getProjectFloors(project);
+  const selectedFloors = resolveSelectedFloors(project, floorSelection);
+  const pages: PdfJpegPage[] = [];
+
+  for (const floor of selectedFloors) {
+    const floorLabel = allFloors.length > 1 ? `${floor.level}º andar` : undefined;
+    const canvas = renderPrintSheetCanvas(
+      buildFloorSheetProject(project, floor),
+      authorName,
+      style,
+      floorLabel,
+    );
+    try {
+      const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      pages.push({
+        jpegBytes: dataUrlToBytes(jpegDataUrl),
+        widthPx: canvas.width,
+        heightPx: canvas.height,
+      });
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 
-  const pdf = new jsPDF({
-    orientation: 'landscape',
-    unit: 'mm',
-    format: 'a4',
-  });
-  // A4 paisagem: 297 × 210 mm
-  pdf.addImage(imgData, 'PNG', 8, 8, 281, 187);
+  const blob = buildSimplePdfBlob(pages, { orientation: 'landscape', marginPt: 18 });
+  const floorSuffix =
+    allFloors.length > 1
+      ? floorSelection === 'all'
+        ? '-todos-andares'
+        : `-${selectedFloors[0].level}andar`
+      : '';
   return {
-    blob: pdf.output('blob'),
-    fileName: `tracolab-${slugifyFileName(project.nome)}-${style}.pdf`,
+    blob,
+    fileName: `tracolab-${slugifyFileName(project.nome)}-${style}${floorSuffix}.pdf`,
     mimeType: 'application/pdf',
   };
 }
@@ -586,8 +814,14 @@ export async function downloadPrintSheetPdf(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: PrintFloorSelection = 'all',
 ): Promise<NativeSaveOutcome> {
-  const { blob, fileName } = await buildPrintSheetPdfBlob(project, authorName, style);
+  const { blob, fileName } = await buildPrintSheetPdfBlob(
+    project,
+    authorName,
+    style,
+    floorSelection,
+  );
   return await saveBlobToDeviceFolder(blob, fileName, 'documents', {
     title: `TraçoLab — ${project.nome} (A4)`,
     text: `Folha A4 pronta para imprimir de ${project.nome}`,
@@ -599,11 +833,21 @@ export async function sharePrintSheet(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: FloorLevelNumber = 1,
 ): Promise<'shared' | 'downloaded'> {
-  const canvas = renderPrintSheetCanvas(project, authorName, style);
+  const floors = getProjectFloors(project);
+  const targetFloor = floors.find((f) => f.level === floorSelection) ?? floors[0];
+  const floorLabel = floors.length > 1 ? `${targetFloor.level}º andar` : undefined;
+  const canvas = renderPrintSheetCanvas(
+    buildFloorSheetProject(project, targetFloor),
+    authorName,
+    style,
+    floorLabel,
+  );
   try {
     const blob = await canvasToPngBlob(canvas);
-    const fileName = `tracolab-${slugifyFileName(project.nome)}.png`;
+    const suffix = floors.length > 1 ? `-${targetFloor.level}andar` : '';
+    const fileName = `tracolab-${slugifyFileName(project.nome)}${suffix}.png`;
     return await saveOrShareBlob(
       blob,
       fileName,
@@ -624,13 +868,23 @@ export async function buildPrintSheetBlob(
   project: FloorplanProject,
   authorName: string,
   style: SheetStyle,
+  floorSelection: FloorLevelNumber = 1,
 ): Promise<{ blob: Blob; fileName: string; mimeType: 'image/png' }> {
-  const canvas = renderPrintSheetCanvas(project, authorName, style);
+  const floors = getProjectFloors(project);
+  const targetFloor = floors.find((f) => f.level === floorSelection) ?? floors[0];
+  const floorLabel = floors.length > 1 ? `${targetFloor.level}º andar` : undefined;
+  const canvas = renderPrintSheetCanvas(
+    buildFloorSheetProject(project, targetFloor),
+    authorName,
+    style,
+    floorLabel,
+  );
   try {
     const blob = await canvasToPngBlob(canvas);
+    const suffix = floors.length > 1 ? `-${targetFloor.level}andar` : '';
     return {
       blob,
-      fileName: `tracolab-${slugifyFileName(project.nome)}-${style}.png`,
+      fileName: `tracolab-${slugifyFileName(project.nome)}-${style}${suffix}.png`,
       mimeType: 'image/png',
     };
   } finally {

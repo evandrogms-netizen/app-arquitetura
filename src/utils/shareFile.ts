@@ -66,10 +66,53 @@ export type NativeSaveOutcome =
   | 'shared'
   | 'downloaded';
 
+const GALLERY_ALBUM_NAME = 'TraçoLab';
+
+async function saveImageToNativeGallery(
+  blob: Blob,
+  fileName: string,
+  base64Data: string,
+): Promise<boolean> {
+  try {
+    const { Media } = await import('@capacitor-community/media');
+    const albumsPath = await Media.getAlbumsPath().catch(() => null);
+    let albumsRes = await Media.getAlbums();
+    const matchAlbum = () =>
+      albumsRes.albums.find(
+        (a) =>
+          a.name === GALLERY_ALBUM_NAME &&
+          (!albumsPath?.path || a.identifier.startsWith(albumsPath.path)),
+      ) ?? albumsRes.albums.find((a) => a.name === GALLERY_ALBUM_NAME);
+
+    let album = matchAlbum();
+    if (!album) {
+      await Media.createAlbum({ name: GALLERY_ALBUM_NAME });
+      albumsRes = await Media.getAlbums();
+      album = matchAlbum();
+    }
+    if (!album?.identifier) return false;
+
+    const mime = blob.type || 'image/png';
+    const dataUrl = `data:${mime};base64,${base64Data}`;
+    const baseName = fileName.replace(/\.[^/.]+$/, '');
+
+    await Media.savePhoto({
+      path: dataUrl,
+      albumIdentifier: album.identifier,
+      fileName: baseName,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Salva um arquivo diretamente no armazenamento do celular Android (Capacitor):
- * - 'gallery' → Pictures/TraçoLab (ExternalStorage, fallback Documents/TraçoLab, fallback Share)
- * - 'documents' → Documents/TraçoLab (Documents, fallback Share)
+ * - 'gallery' → Galeria real (MediaStore / álbum "TraçoLab" via @capacitor-community/media).
+ *   Só retorna 'saved-gallery' quando realmente gravado na Galeria!
+ *   Fallback honesto: 'saved-documents' (Documents/TraçoLab) ou 'shared' (compartilhamento).
+ * - 'documents' → Documents/TraçoLab (fallback 'shared').
  * Na web, faz download normal pelo navegador.
  */
 export async function saveBlobToDeviceFolder(
@@ -84,38 +127,25 @@ export async function saveBlobToDeviceFolder(
   }
 
   const base64Data = await blobToBase64(blob);
-  const { Filesystem, Directory } = await import('@capacitor/filesystem');
 
   if (target === 'gallery') {
-    const attempts: Array<{ dir: typeof Directory[keyof typeof Directory]; path: string }> = [
-      { dir: Directory.ExternalStorage, path: `Pictures/TraçoLab/${fileName}` },
-      { dir: Directory.Documents, path: `TraçoLab/${fileName}` },
-    ];
-    for (const attempt of attempts) {
-      try {
-        await Filesystem.writeFile({
-          path: attempt.path,
-          data: base64Data,
-          directory: attempt.dir,
-          recursive: true,
-        });
-        return 'saved-gallery';
-      } catch {
-        // Tenta próximo diretório ou fallback para Share.
-      }
+    const savedInGallery = await saveImageToNativeGallery(blob, fileName, base64Data);
+    if (savedInGallery) {
+      return 'saved-gallery';
     }
-  } else {
-    try {
-      await Filesystem.writeFile({
-        path: `TraçoLab/${fileName}`,
-        data: base64Data,
-        directory: Directory.Documents,
-        recursive: true,
-      });
-      return 'saved-documents';
-    } catch {
-      // Fallback para Share abaixo.
-    }
+  }
+
+  try {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    await Filesystem.writeFile({
+      path: `TraçoLab/${fileName}`,
+      data: base64Data,
+      directory: Directory.Documents,
+      recursive: true,
+    });
+    return 'saved-documents';
+  } catch {
+    // Fallback final para compartilhamento nativo.
   }
 
   await shareNativeBase64File({ base64Data, fileName, ...shareMeta });

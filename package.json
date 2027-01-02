@@ -1,7 +1,7 @@
 {
   "name": "tracolab",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@capacitor-community/media": "^9.1.0",
     "@capacitor/android": "^8.7.2",
     "@capacitor/core": "^8.7.2",
     "@capacitor/filesystem": "^8.1.7",
@@ -22,7 +23,6 @@
     "camera-controls": "^3.1.2",
     "gifenc": "^1.0.3",
     "idb": "^8.0.4",
-    "jspdf": "^4.2.1",
     "konva": "^10.14.0",
     "lucide-react": "^1.98.0",
     "motion": "^15.1.0",

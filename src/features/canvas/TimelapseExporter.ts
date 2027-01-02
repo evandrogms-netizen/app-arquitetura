@@ -2,7 +2,6 @@ import {
   getFloorMaterialInfo,
   type FloorplanProject,
 } from '../../types/floorplan';
-import { findCatalogItem } from '../../data/furnitureCatalog';
 import {
   formatAreaM2,
   formatMeters,
@@ -12,7 +11,11 @@ import {
   sortFurnitureByLayer,
   wallLength,
 } from './geometry';
-import { drawOpeningOnCtx, type SheetStyle } from './PrintSheetExporter';
+import {
+  drawFurnitureOnCtx,
+  drawOpeningOnCtx,
+  type SheetStyle,
+} from './PrintSheetExporter';
 import { slugifyFileName } from '../../utils/text';
 import { saveOrShareBlob } from '../../utils/shareFile';
 
@@ -114,30 +117,7 @@ export async function generateConstructionTimelapseGif(
 
       if (furnitureCount > 0) {
         for (const item of sortedFurniture.slice(0, furnitureCount)) {
-          const cat = findCatalogItem(item.catalogId);
-          const fill = item.color ?? cat?.defaultColor ?? '#DED7CB';
-          ctx.save();
-          ctx.translate(item.x, item.y);
-          ctx.rotate((item.rotationDeg * Math.PI) / 180);
-          ctx.fillStyle = fill;
-          ctx.strokeStyle = wallCol;
-          ctx.lineWidth = 2.6;
-          if (
-            cat?.shape === 'tree' ||
-            cat?.shape === 'bush' ||
-            cat?.shape === 'pool-round' ||
-            (cat?.shape === 'rug' && cat?.variant === 'round') ||
-            (cat?.shape === 'game-table' && cat?.variant === 'trampoline')
-          ) {
-            ctx.beginPath();
-            ctx.arc(0, 0, Math.min(item.widthCm, item.depthCm) / 2, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-          } else {
-            ctx.fillRect(-item.widthCm / 2, -item.depthCm / 2, item.widthCm, item.depthCm);
-            ctx.strokeRect(-item.widthCm / 2, -item.depthCm / 2, item.widthCm, item.depthCm);
-          }
-          ctx.restore();
+          drawFurnitureOnCtx(ctx, item, wallCol, textCol);
         }
       }
 

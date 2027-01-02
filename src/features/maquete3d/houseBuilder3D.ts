@@ -8,9 +8,19 @@ import {
   type Point,
   type RoofConfig,
 } from '../../types/floorplan';
-import { resolveWallStrokeColor, wallLength } from '../canvas/geometry';
+import {
+  pointInPolygon,
+  polygonCentroid,
+  resolveWallStrokeColor,
+  wallLength,
+} from '../canvas/geometry';
+import { findCatalogItem } from '../../data/furnitureCatalog';
 import { buildFurnitureMesh } from './furniture3D';
-import { getProceduralTexture } from './proceduralTextures';
+import {
+  getContactShadowTexture,
+  getProceduralTexture,
+  type ProceduralTextureKind,
+} from './proceduralTextures';
 import { buildRoofMesh } from './roof3D';
 import {
   cmToMeters,
@@ -25,6 +35,7 @@ import {
 import {
   buildSolidWallSegments3D,
   DOOR_PROXIMITY_M,
+  isVerticalConnector,
   type SolidSegment2D,
   type StairZone3D,
 } from './walkPhysics';
@@ -32,6 +43,7 @@ import {
 export type ViewMode3D = 'maquete' | 'meia-parede' | 'passear';
 
 export interface InteractiveDoor {
+  floor: FloorLevelNumber;
   x: number;
   z: number;
   triggerRadius: number;
@@ -94,7 +106,29 @@ export interface BuildHouseGroupResult {
   floorElevationsM: Record<number, number>;
   floorHeightsM: Record<number, number>;
   stairZones: StairZone3D[];
+  waterTextures: THREE.CanvasTexture[];
+  emissiveMaterials: THREE.MeshStandardMaterial[];
   sphere: ReturnType<typeof computeProjectBoundingSphere>;
+}
+
+/** Seleciona o andar mais alto que realmente possui paredes para apoiar o telhado (evita telhado flutuando). */
+export function selectRoofFloor<
+  T extends { level: FloorLevelNumber; heightCm: number; walls: readonly unknown[] },
+>(floors: readonly T[]): { floor: T; baseYM: number } {
+  let cumulativeYM = 0;
+  let chosenFloor = floors[0];
+  let chosenBaseYM = Math.max(1.2, cmToMeters(floors[0]?.heightCm || 280));
+
+  for (const f of floors) {
+    const hM = Math.max(1.2, cmToMeters(f.heightCm || 280));
+    cumulativeYM += hM;
+    if (f.walls.length > 0) {
+      chosenFloor = f;
+      chosenBaseYM = cumulativeYM;
+    }
+  }
+
+  return { floor: chosenFloor, baseYM: chosenBaseYM };
 }
 
 /**
@@ -117,6 +151,18 @@ export function buildHouseGroup({
   const floorElevationsM: Record<number, number> = {};
   const floorHeightsM: Record<number, number> = {};
   const stairZones: StairZone3D[] = [];
+  const waterTextures: THREE.CanvasTexture[] = [];
+  const emissiveMaterials: THREE.MeshStandardMaterial[] = [];
+  const seenWaterTex = new Set<THREE.CanvasTexture>();
+
+  const shadowTex = getContactShadowTexture();
+  const contactShadowMat = shadowTex
+    ? new THREE.MeshBasicMaterial({
+        map: shadowTex,
+        transparent: true,
+        depthWrite: false,
+      })
+    : null;
 
   const sphere = computeProjectBoundingSphere(project);
   const maxVisibleFloorInCut =
@@ -152,11 +198,16 @@ export function buildHouseGroup({
   const floorMatCache = new Map<string, THREE.MeshStandardMaterial>();
   const defaultWallColor = isDark ? '#DCE6EE' : '#F6F3EC';
   const capColor = isDark ? '#68B0D8' : '#2B2D2F';
+  const plasterTex = getProceduralTexture('plaster');
   const wallMatCache = new Map<string, THREE.MeshStandardMaterial>();
   const getWallMat = (colorHex: string) => {
     let mat = wallMatCache.get(colorHex);
     if (!mat) {
-      mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.82 });
+      mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        map: plasterTex,
+        roughness: 0.84,
+      });
       wallMatCache.set(colorHex, mat);
     }
     return mat;
@@ -203,7 +254,22 @@ export function buildHouseGroup({
   const initialOpen = activeMode === 'passear' ? 0 : 0.65;
   let cumulativeYM = 0;
   let totalHeightM = 0;
-  let topRenderedFloor = allFloors[0];
+
+  const isPointInRoomWorld = (wx: number, wz: number, polygonCm: Point[]): boolean =>
+    pointInPolygon({ x: centerCm.x + wx * 100, y: centerCm.y + wz * 100 }, polygonCm);
+
+  const appendStairHole = (shape: THREE.Shape, sz: StairZone3D, halfM: number): void => {
+    const cx = sz.x;
+    const cy = -sz.z;
+    const hole = new THREE.Path();
+    // Sentido horário para recorte limpo em contorno anti-horário
+    hole.moveTo(cx - halfM, cy - halfM);
+    hole.lineTo(cx - halfM, cy + halfM);
+    hole.lineTo(cx + halfM, cy + halfM);
+    hole.lineTo(cx + halfM, cy - halfM);
+    hole.closePath();
+    shape.holes.push(hole);
+  };
 
   for (let fi = 0; fi < allFloors.length; fi++) {
     const floor = allFloors[fi];
@@ -217,12 +283,11 @@ export function buildHouseGroup({
       centerCm,
     );
 
-    // Detecta escadas para subir/descer suavemente no Modo Passear
+    // Detecta escadas e elevadores para subir/descer suavemente no Modo Passear
     if (fi < allFloors.length - 1) {
       const nextFloor = allFloors[fi + 1];
       for (const item of floor.furniture) {
-        const label = `${item.catalogId} ${item.name}`.toLowerCase();
-        if (label.includes('escada') || label.includes('stair')) {
+        if (isVerticalConnector(item.catalogId, item.name)) {
           const pos = toWorld3D({ x: item.x, y: item.y }, centerCm);
           stairZones.push({
             floorFrom: floor.level,
@@ -248,7 +313,15 @@ export function buildHouseGroup({
       continue;
     }
 
-    topRenderedFloor = floor;
+    const isEmptyUpperFloor =
+      floor.level > 1 &&
+      floor.walls.length === 0 &&
+      floor.rooms.length === 0 &&
+      floor.furniture.length === 0;
+    if (isEmptyUpperFloor) {
+      continue;
+    }
+
     const isCutFloor =
       activeMode === 'meia-parede' && floor.level === maxVisibleFloorInCut;
     const maxWallH = isCutFloor ? HALF_WALL_HEIGHT_CM : floor.heightCm || 280;
@@ -257,9 +330,11 @@ export function buildHouseGroup({
     floorGroup.position.y = baseYM;
     group.add(floorGroup);
 
-    // Laje entre pavimentos (para 2º, 3º e 4º andar)
+    // Laje entre pavimentos (para 2º, 3º e 4º andar) com recorte de vão para escadas/elevadores
     if (floor.level > 1) {
+      const matchingStairs = stairZones.filter((sz) => sz.floorTo === floor.level);
       const belowRooms = allFloors[fi - 1]?.rooms.filter((r) => r.polygon.length >= 3) ?? [];
+
       if (belowRooms.length > 0) {
         for (const r of belowRooms) {
           const shape = new THREE.Shape();
@@ -270,19 +345,78 @@ export function buildHouseGroup({
             shape.lineTo(p.x, -p.z);
           }
           shape.closePath();
-          const slab = new THREE.Mesh(new THREE.ShapeGeometry(shape), getSlabMat());
+
+          for (const sz of matchingStairs) {
+            const halfM = Math.max(0.55, Math.min(1.05, sz.radiusM * 0.65));
+            const cornersInside =
+              isPointInRoomWorld(sz.x - halfM, sz.z - halfM, r.polygon) &&
+              isPointInRoomWorld(sz.x + halfM, sz.z - halfM, r.polygon) &&
+              isPointInRoomWorld(sz.x + halfM, sz.z + halfM, r.polygon) &&
+              isPointInRoomWorld(sz.x - halfM, sz.z + halfM, r.polygon);
+            if (cornersInside) {
+              appendStairHole(shape, sz, halfM);
+            }
+          }
+
+          const slab = new THREE.Mesh(
+            new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false }),
+            getSlabMat(),
+          );
           slab.rotation.x = -Math.PI / 2;
-          slab.position.y = -0.02;
+          slab.position.y = -0.06;
           slab.receiveShadow = true;
           slab.castShadow = true;
           floorGroup.add(slab);
         }
+
+        // Fecha também a face inferior de cômodos superiores que avancem fora do andar de baixo
+        for (const ur of floor.rooms) {
+          if (ur.polygon.length < 3) continue;
+          const uc = polygonCentroid(ur.polygon);
+          const supportedBelow = belowRooms.some((br) => pointInPolygon(uc, br.polygon));
+          if (!supportedBelow) {
+            const shape = new THREE.Shape();
+            const first = toWorld3D(ur.polygon[0], centerCm);
+            shape.moveTo(first.x, -first.z);
+            for (let i = 1; i < ur.polygon.length; i++) {
+              const p = toWorld3D(ur.polygon[i], centerCm);
+              shape.lineTo(p.x, -p.z);
+            }
+            shape.closePath();
+            const overhangSlab = new THREE.Mesh(
+              new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false }),
+              getSlabMat(),
+            );
+            overhangSlab.rotation.x = -Math.PI / 2;
+            overhangSlab.position.y = -0.06;
+            overhangSlab.receiveShadow = true;
+            overhangSlab.castShadow = true;
+            floorGroup.add(overhangSlab);
+          }
+        }
       } else {
+        const hw = (sphere.widthM + 0.3) / 2;
+        const hd = (sphere.depthM + 0.3) / 2;
+        const shape = new THREE.Shape();
+        shape.moveTo(-hw, -hd);
+        shape.lineTo(hw, -hd);
+        shape.lineTo(hw, hd);
+        shape.lineTo(-hw, hd);
+        shape.closePath();
+
+        for (const sz of matchingStairs) {
+          const halfM = Math.max(0.55, Math.min(1.05, sz.radiusM * 0.65));
+          if (Math.abs(sz.x) + halfM < hw && Math.abs(sz.z) + halfM < hd) {
+            appendStairHole(shape, sz, halfM);
+          }
+        }
+
         const fallbackSlab = new THREE.Mesh(
-          new THREE.BoxGeometry(sphere.widthM + 0.3, 0.1, sphere.depthM + 0.3),
+          new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false }),
           getSlabMat(),
         );
-        fallbackSlab.position.y = -0.05;
+        fallbackSlab.rotation.x = -Math.PI / 2;
+        fallbackSlab.position.y = -0.06;
         fallbackSlab.receiveShadow = true;
         fallbackSlab.castShadow = true;
         floorGroup.add(fallbackSlab);
@@ -307,22 +441,43 @@ export function buildHouseGroup({
       const floorKey = `${room.floorMaterial}|${floorColor}`;
       let floorMat = floorMatCache.get(floorKey);
       if (!floorMat) {
-        const m = room.floorMaterial;
-        const texKind =
+        const m = room.floorMaterial.toLowerCase();
+        const texKind: ProceduralTextureKind | null =
           m.includes('madeira') || m.includes('deck') || m.includes('taco') || m.includes('laminado')
             ? 'wood'
             : m.includes('grama') || m.includes('jardim')
               ? 'grass'
-              : m === 'agua-piscina' || m.includes('concreto') || m.includes('cimento')
-                ? null
-                : 'tile';
+              : m === 'agua-piscina' || m.includes('piscina')
+                ? 'water'
+                : m.includes('marmore') || m.includes('granito')
+                  ? 'marble'
+                  : m.includes('pedra') || m.includes('varanda') || m.includes('calcada') || m.includes('areia')
+                    ? 'stone'
+                    : m.includes('asfalto') || m.includes('concreto') || m.includes('cimento')
+                      ? 'asphalt'
+                      : m.includes('carpete') || m.includes('tapete')
+                        ? 'carpet'
+                        : m.includes('tijolo')
+                          ? 'brick'
+                          : 'tile';
         const map = texKind ? getProceduralTexture(texKind) : null;
+        if (texKind === 'water' && map && !seenWaterTex.has(map)) {
+          seenWaterTex.add(map);
+          waterTextures.push(map);
+        }
 
         floorMat = new THREE.MeshStandardMaterial({
           color: floorColor,
           map,
-          roughness: room.floorMaterial === 'agua-piscina' ? 0.16 : texKind === 'grass' ? 0.94 : 0.82,
-          metalness: room.floorMaterial === 'agua-piscina' ? 0.18 : 0.02,
+          roughness:
+            texKind === 'water'
+              ? 0.14
+              : texKind === 'marble'
+                ? 0.32
+                : texKind === 'grass' || texKind === 'carpet'
+                  ? 0.94
+                  : 0.82,
+          metalness: texKind === 'water' ? 0.18 : 0.02,
           side: THREE.DoubleSide,
         });
         floorMatCache.set(floorKey, floorMat);
@@ -440,7 +595,7 @@ export function buildHouseGroup({
           const leafA = new THREE.Mesh(new THREE.BoxGeometry(halfW, leafH, 0.045), leafMat);
           leafA.position.x = halfW / 2;
           pivotA.add(leafA);
-          const openRotA = (Math.PI / 2) * 0.85 * op.swingSide;
+          const openRotA = -(Math.PI / 2) * 0.85 * op.swingSide;
           pivotA.rotation.y = openRotA * initialOpen;
           opGroup.add(pivotA);
 
@@ -449,11 +604,12 @@ export function buildHouseGroup({
           const leafB = new THREE.Mesh(new THREE.BoxGeometry(halfW, leafH, 0.045), leafMat);
           leafB.position.x = -halfW / 2;
           pivotB.add(leafB);
-          const openRotB = -(Math.PI / 2) * 0.85 * op.swingSide;
+          const openRotB = (Math.PI / 2) * 0.85 * op.swingSide;
           pivotB.rotation.y = openRotB * initialOpen;
           opGroup.add(pivotB);
 
           interactiveDoors.push({
+            floor: floor.level,
             x: opCenter.x,
             z: opCenter.z,
             triggerRadius: Math.max(DOOR_PROXIMITY_M, opW * 0.85),
@@ -490,6 +646,7 @@ export function buildHouseGroup({
           opGroup.add(panel);
 
           interactiveDoors.push({
+            floor: floor.level,
             x: opCenter.x,
             z: opCenter.z,
             triggerRadius,
@@ -515,6 +672,7 @@ export function buildHouseGroup({
           opGroup.add(pivotA);
 
           interactiveDoors.push({
+            floor: floor.level,
             x: opCenter.x,
             z: opCenter.z,
             triggerRadius,
@@ -539,6 +697,7 @@ export function buildHouseGroup({
           opGroup.add(swingPivot);
 
           interactiveDoors.push({
+            floor: floor.level,
             x: opCenter.x,
             z: opCenter.z,
             triggerRadius: Math.max(DOOR_PROXIMITY_M, opW * 0.85),
@@ -553,29 +712,86 @@ export function buildHouseGroup({
     }
 
     // Móveis low-poly deste pavimento
+    const contactGeo = contactShadowMat ? new THREE.PlaneGeometry(1, 1) : null;
+    if (contactGeo) contactGeo.rotateX(-Math.PI / 2);
+    const emissiveCloneMap = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
     for (const item of floor.furniture) {
       const pos = toWorld3D({ x: item.x, y: item.y }, centerCm);
       const meshGroup = buildFurnitureMesh(item);
       meshGroup.position.set(pos.x, 0.01, pos.z);
+
+      const idLower = item.catalogId.toLowerCase();
+      const shape = findCatalogItem(item.catalogId)?.shape;
+      const isFlatOrSuspended =
+        shape === 'rug' ||
+        shape === 'bath-rug' ||
+        shape === 'pool' ||
+        shape === 'pool-round' ||
+        shape === 'ceiling-item' ||
+        shape === 'stair' ||
+        shape === 'railing' ||
+        shape === 'pergola' ||
+        shape === 'person' ||
+        shape === 'pet' ||
+        idLower.includes('tapete') ||
+        idLower.includes('piscina') ||
+        idLower.includes('escada') ||
+        idLower.includes('elevador') ||
+        idLower.includes('quadra');
+
+      if (contactShadowMat && contactGeo && !isFlatOrSuspended) {
+        const wM = Math.max(0.35, cmToMeters(item.widthCm || 60));
+        const dM = Math.max(0.35, cmToMeters(item.depthCm || 60));
+        const shadowPlane = new THREE.Mesh(contactGeo, contactShadowMat);
+        shadowPlane.position.set(0, 0.008, 0);
+        shadowPlane.scale.set(wM * 1.18, 1, dM * 1.18);
+        shadowPlane.rotation.y = -((item.rotationDeg || 0) * Math.PI) / 180;
+        shadowPlane.renderOrder = 1;
+        meshGroup.add(shadowPlane);
+      }
+
+      const isLightFixture =
+        idLower.includes('luminaria') ||
+        idLower.includes('lustre') ||
+        idLower.includes('abajur') ||
+        idLower.includes('lareira') ||
+        idLower.includes('led') ||
+        idLower.includes('arandela');
+
+      if (isLightFixture) {
+        meshGroup.traverse((child) => {
+          if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
+            let cloned = emissiveCloneMap.get(child.material);
+            if (!cloned) {
+              cloned = child.material.clone();
+              emissiveCloneMap.set(child.material, cloned);
+              emissiveMaterials.push(cloned);
+            }
+            child.material = cloned;
+          }
+        });
+      }
+
       floorGroup.add(meshGroup);
     }
   }
 
-  // Telhado posicionado no topo do último andar (oculto em Corte)
+  // Telhado posicionado no topo do andar mais alto que realmente tenha paredes (não flutua sobre andar vazio)
+  const { floor: effectiveRoofFloor, baseYM: effectiveRoofBaseYM } = selectRoofFloor(allFloors);
   if (activeMode === 'maquete' || activeMode === 'passear') {
     const roofRefWalls =
-      topRenderedFloor.walls.length > 0 ? topRenderedFloor.walls : project.walls;
+      effectiveRoofFloor.walls.length > 0 ? effectiveRoofFloor.walls : project.walls;
     const roofRefRooms =
-      topRenderedFloor.rooms.length > 0 ? topRenderedFloor.rooms : project.rooms;
+      effectiveRoofFloor.rooms.length > 0 ? effectiveRoofFloor.rooms : project.rooms;
     const roofGroup = buildRoofMesh(
       {
         walls: roofRefWalls,
         rooms: roofRefRooms,
-        heightCm: topRenderedFloor.heightCm,
+        heightCm: effectiveRoofFloor.heightCm,
         roof,
       },
       centerCm,
-      totalHeightM,
+      effectiveRoofBaseYM,
     );
     if (roofGroup) {
       group.add(roofGroup);
@@ -599,6 +815,8 @@ export function buildHouseGroup({
     floorElevationsM,
     floorHeightsM,
     stairZones,
+    waterTextures,
+    emissiveMaterials,
     sphere: adjustedSphere,
   };
 }
