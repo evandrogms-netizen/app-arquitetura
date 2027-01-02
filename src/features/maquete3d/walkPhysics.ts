@@ -26,6 +26,16 @@ export interface SolidSegment2D {
   halfThickM: number;
 }
 
+export interface StairZone3D {
+  floorFrom: number;
+  floorTo: number;
+  x: number;
+  z: number;
+  radiusM: number;
+  baseY: number;
+  topY: number;
+}
+
 export interface WalkState {
   x: number;
   y: number;
@@ -35,6 +45,7 @@ export interface WalkState {
   pitch: number;
   grounded: boolean;
   flying: boolean;
+  currentFloor?: number;
 }
 
 export interface WalkInput {
@@ -227,6 +238,7 @@ export function stepWalkPhysics(
   input: WalkInput,
   dtRaw: number,
   segments: SolidSegment2D[],
+  groundYM = 0,
 ): number {
   const dt = Math.min(0.05, Math.max(0, dtRaw));
   if (dt === 0) return 0;
@@ -256,7 +268,7 @@ export function stepWalkPhysics(
     state.vy = 0;
     state.grounded = false;
     const vert = (input.jumpPressed ? 1 : 0) - (input.descendPressed ? 1 : 0);
-    state.y = Math.max(0, Math.min(18, state.y + vert * FLY_VERTICAL_SPEED * dt));
+    state.y = Math.max(0, Math.min(22, state.y + vert * FLY_VERTICAL_SPEED * dt));
   } else {
     const resolved = resolveCircleWallCollision(nextX, nextZ, PLAYER_RADIUS_M, segments);
     state.x = resolved.x;
@@ -269,8 +281,8 @@ export function stepWalkPhysics(
 
     state.vy -= GRAVITY * dt;
     state.y += state.vy * dt;
-    if (state.y <= 0) {
-      state.y = 0;
+    if (state.y <= groundYM) {
+      state.y = groundYM;
       state.vy = 0;
       state.grounded = true;
     }

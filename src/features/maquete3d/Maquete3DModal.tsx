@@ -17,7 +17,7 @@ import {
   Sunset,
   X,
 } from 'lucide-react';
-import type { FloorplanProject } from '../../types/floorplan';
+import type { FloorLevelNumber, FloorplanProject } from '../../types/floorplan';
 import { computeBrazilSunState } from '../sun/sunMath';
 import { SunControlBar } from '../sun/SunControlBar';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
@@ -55,6 +55,7 @@ import {
   stepWalkPhysics,
   type AvatarController,
   type SolidSegment2D,
+  type StairZone3D,
   type WalkInput,
   type WalkState,
 } from './walkPhysics';
@@ -110,6 +111,12 @@ export default function Maquete3DModal({
   const avatarRef = useRef<AvatarController | null>(null);
   const interactiveDoorsRef = useRef<InteractiveDoor[]>([]);
   const solidSegmentsRef = useRef<SolidSegment2D[]>([]);
+  const solidSegmentsByFloorRef = useRef<Record<number, SolidSegment2D[]>>({});
+  const floorElevationsMRef = useRef<Record<number, number>>({ 1: 0 });
+  const floorHeightsMRef = useRef<Record<number, number>>({ 1: cmToMeters(project.heightCm || 280) });
+  const stairZonesRef = useRef<StairZone3D[]>([]);
+  const currentWalkFloorRef = useRef<FloorLevelNumber>(1);
+  const stairCooldownRef = useRef(0);
 
   const modeRef = useRef<ViewMode3D>('maquete');
   const firstPersonRef = useRef(false);
@@ -131,6 +138,7 @@ export default function Maquete3DModal({
     pitch: -0.14,
     grounded: true,
     flying: false,
+    currentFloor: 1,
   });
   const walkInputRef = useRef<WalkInput>({
     moveX: 0,
@@ -144,6 +152,7 @@ export default function Maquete3DModal({
   const rotateNorth45 = useFloorplanStore((s) => s.rotateNorth45);
   const roof = useFloorplanStore((s) => s.roof);
   const setRoof = useFloorplanStore((s) => s.setRoof);
+  const activeFloor = useFloorplanStore((s) => s.activeFloor);
 
   const [mode, setMode] = useState<ViewMode3D>('maquete');
   const [webglError, setWebglError] = useState(false);
@@ -156,6 +165,7 @@ export default function Maquete3DModal({
   const [isLandscape, setIsLandscape] = useState(
     () => typeof window !== 'undefined' && window.innerWidth > window.innerHeight,
   );
+  const [currentWalkFloor, setCurrentWalkFloor] = useState<FloorLevelNumber>(1);
 
   const [firstPerson, setFirstPerson] = useState(false);
   const [running, setRunning] = useState(false);
@@ -405,12 +415,51 @@ export default function Maquete3DModal({
       if (modeRef.current === 'passear') {
         const st = walkStateRef.current;
         st.flying = flyingRef.current;
-        const speed = stepWalkPhysics(st, walkInputRef.current, dt, solidSegmentsRef.current);
+        const curFloor = currentWalkFloorRef.current;
+        const activeSegments =
+          solidSegmentsByFloorRef.current[curFloor] ?? solidSegmentsRef.current;
+        const groundYM = floorElevationsMRef.current[curFloor] ?? 0;
+        const curFloorH = floorHeightsMRef.current[curFloor] ?? wallHeightMRef.current;
 
-        // Luz interna acompanha o cômodo atual do jogador no Modo Passear
+        const speed = stepWalkPhysics(st, walkInputRef.current, dt, activeSegments, groundYM);
+
+        // Transição suave entre andares ao caminhar por escadas
+        if (stairCooldownRef.current > 0) {
+          stairCooldownRef.current = Math.max(0, stairCooldownRef.current - dt);
+        } else if (!st.flying && stairZonesRef.current.length > 0 && speed > 0.4) {
+          for (const sz of stairZonesRef.current) {
+            const dist = Math.hypot(st.x - sz.x, st.z - sz.z);
+            if (dist <= sz.radiusM) {
+              if (curFloor === sz.floorFrom) {
+                const nextFloor = sz.floorTo as FloorLevelNumber;
+                currentWalkFloorRef.current = nextFloor;
+                st.currentFloor = nextFloor;
+                st.y = sz.topY;
+                st.vy = 0;
+                st.grounded = true;
+                stairCooldownRef.current = 1.1;
+                setCurrentWalkFloor(nextFloor);
+                break;
+              }
+              if (curFloor === sz.floorTo) {
+                const nextFloor = sz.floorFrom as FloorLevelNumber;
+                currentWalkFloorRef.current = nextFloor;
+                st.currentFloor = nextFloor;
+                st.y = sz.baseY;
+                st.vy = 0;
+                st.grounded = true;
+                stairCooldownRef.current = 1.1;
+                setCurrentWalkFloor(nextFloor);
+                break;
+              }
+            }
+          }
+        }
+
+        // Luz interna acompanha o cômodo e o andar atual do jogador no Modo Passear
         const interiorLight = interiorLightRef.current;
         if (interiorLight) {
-          const lightY = Math.max(1.8, wallHeightMRef.current - 0.35);
+          const lightY = (floorElevationsMRef.current[currentWalkFloorRef.current] ?? 0) + Math.max(1.8, curFloorH - 0.35);
           interiorLight.position.lerp(new THREE.Vector3(st.x, lightY, st.z), frameEase(0.18, dt));
         }
 
@@ -567,16 +616,22 @@ export default function Maquete3DModal({
         furniture: project.furniture,
         heightCm: project.heightCm,
         roof,
+        floors: project.floors,
       },
       centerCm,
       roof,
       isDark,
       activeMode: mode,
+      activeFloor,
     });
 
     root.add(built.group);
     interactiveDoorsRef.current = built.interactiveDoors;
     solidSegmentsRef.current = built.solidSegments;
+    solidSegmentsByFloorRef.current = built.solidSegmentsByFloor;
+    floorElevationsMRef.current = built.floorElevationsM;
+    floorHeightsMRef.current = built.floorHeightsM;
+    stairZonesRef.current = built.stairZones;
 
     const sun = sunLightRef.current;
     if (sun) {
@@ -596,10 +651,12 @@ export default function Maquete3DModal({
     project.rooms,
     project.furniture,
     project.heightCm,
+    project.floors,
     centerCm,
     roof,
     isDark,
     mode,
+    activeFloor,
   ]);
 
   // Atualiza tema, posição do Sol, preenchimento, luzes internas (Dia/Noite), cor do céu e névoa
@@ -833,17 +890,25 @@ export default function Maquete3DModal({
     });
   }, []);
 
-  const handleTeleport = useCallback((target: { x: number; z: number }) => {
-    const st = walkStateRef.current;
-    st.x = target.x;
-    st.z = target.z;
-    st.y = 0;
-    st.vy = 0;
-    st.grounded = true;
-    const pose = { x: st.x, z: st.z, yaw: st.yaw };
-    lastEmittedPoseRef.current = pose;
-    setPlayerPose(pose);
-  }, []);
+  const handleTeleport = useCallback(
+    (target: { x: number; z: number }, floorLevel?: FloorLevelNumber) => {
+      const nextFloor = floorLevel ?? currentWalkFloorRef.current;
+      const groundYM = floorElevationsMRef.current[nextFloor] ?? 0;
+      currentWalkFloorRef.current = nextFloor;
+      setCurrentWalkFloor(nextFloor);
+      const st = walkStateRef.current;
+      st.x = target.x;
+      st.z = target.z;
+      st.y = groundYM;
+      st.vy = 0;
+      st.grounded = true;
+      st.currentFloor = nextFloor;
+      const pose = { x: st.x, z: st.z, yaw: st.yaw };
+      lastEmittedPoseRef.current = pose;
+      setPlayerPose(pose);
+    },
+    [],
+  );
 
   return (
     <div
@@ -1142,6 +1207,11 @@ export default function Maquete3DModal({
           project={project}
           centerCm={centerCm}
           playerPose={playerPose}
+          currentFloor={currentWalkFloor}
+          onSelectFloor={(lvl) => {
+            currentWalkFloorRef.current = lvl;
+            setCurrentWalkFloor(lvl);
+          }}
           firstPerson={firstPerson}
           running={running}
           flying={flying}

@@ -133,6 +133,19 @@ export interface FurnitureItem {
   color?: string;
 }
 
+export type FloorLevelNumber = 1 | 2 | 3 | 4;
+
+export const MAX_FLOORS = 4;
+
+export interface FloorLevel {
+  level: FloorLevelNumber;
+  heightCm: number;
+  walls: Wall[];
+  openings: Opening[];
+  rooms: Room[];
+  furniture: FurnitureItem[];
+}
+
 export interface FloorplanProject {
   id: string;
   nome: string;
@@ -144,6 +157,8 @@ export interface FloorplanProject {
   openings: Opening[];
   rooms: Room[];
   furniture: FurnitureItem[];
+  /** Pavimentos adicionais/completos (1º ao 4º andar). Campos raiz refletem sempre o 1º andar. */
+  floors?: FloorLevel[];
   /** Dimensões de referência em metros (úteis para miniaturas e compatibilidade) */
   larguraM: number;
   comprimentoM: number;
@@ -152,6 +167,47 @@ export interface FloorplanProject {
   lastSyncedAt?: string;
   northAngleDeg?: number;
   roof?: RoofConfig;
+}
+
+/**
+ * Retorna sempre os pavimentos ordenados (1..4), com fallback 100% compatível
+ * para projetos antigos de 1 andar que não possuem o campo `floors`.
+ */
+export function getProjectFloors(
+  project: Pick<
+    FloorplanProject,
+    'floors' | 'walls' | 'openings' | 'rooms' | 'furniture' | 'heightCm'
+  >,
+): FloorLevel[] {
+  if (Array.isArray(project.floors) && project.floors.length > 0) {
+    return [...project.floors]
+      .filter(
+        (f): f is FloorLevel =>
+          Boolean(f) && (f.level === 1 || f.level === 2 || f.level === 3 || f.level === 4),
+      )
+      .sort((a, b) => a.level - b.level)
+      .map((f) => ({
+        level: f.level,
+        heightCm:
+          typeof f.heightCm === 'number' && Number.isFinite(f.heightCm)
+            ? f.heightCm
+            : project.heightCm || 280,
+        walls: Array.isArray(f.walls) ? f.walls : [],
+        openings: Array.isArray(f.openings) ? f.openings : [],
+        rooms: Array.isArray(f.rooms) ? f.rooms : [],
+        furniture: Array.isArray(f.furniture) ? f.furniture : [],
+      }));
+  }
+  return [
+    {
+      level: 1,
+      heightCm: project.heightCm || 280,
+      walls: Array.isArray(project.walls) ? project.walls : [],
+      openings: Array.isArray(project.openings) ? project.openings : [],
+      rooms: Array.isArray(project.rooms) ? project.rooms : [],
+      furniture: Array.isArray(project.furniture) ? project.furniture : [],
+    },
+  ];
 }
 
 /** 24 tipos de cômodos (preservando os 9 originais) */

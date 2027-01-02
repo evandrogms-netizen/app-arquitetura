@@ -38,6 +38,7 @@ const PrintSheetModal = lazy(() =>
   })),
 );
 import { MissionPill } from '../features/canvas/MissionPill';
+import { FloorPill } from '../features/canvas/FloorPill';
 import { SunControlBar } from '../features/sun/SunControlBar';
 import { formatAreaM2, getFloorplanBounds } from '../features/canvas/geometry';
 import { analyzeFloorplan } from '../services/architectRules';
@@ -81,6 +82,11 @@ export function AbaCriar() {
   const walls = useFloorplanStore((s) => s.walls);
   const openings = useFloorplanStore((s) => s.openings);
   const furniture = useFloorplanStore((s) => s.furniture);
+  const activeFloor = useFloorplanStore((s) => s.activeFloor);
+  const floors = useFloorplanStore((s) => s.floors);
+  const setActiveFloor = useFloorplanStore((s) => s.setActiveFloor);
+  const addFloor = useFloorplanStore((s) => s.addFloor);
+  const removeTopFloor = useFloorplanStore((s) => s.removeTopFloor);
   const activeTool = useFloorplanStore((s) => s.activeTool);
   const setActiveTool = useFloorplanStore((s) => s.setActiveTool);
   const wallDrawMode = useFloorplanStore((s) => s.wallDrawMode);
@@ -192,25 +198,38 @@ export function AbaCriar() {
   const estaEscuro = tema === 'escuro';
 
   const currentProject: FloorplanProject = useMemo(() => {
-    const bounds = getFloorplanBounds(walls);
+    const syncedFloors = floors
+      .map((f) =>
+        f.level === activeFloor
+          ? { level: activeFloor, heightCm, walls, openings, rooms, furniture }
+          : f,
+      )
+      .sort((a, b) => a.level - b.level);
+    const floor1 = syncedFloors.find((f) => f.level === 1) ?? syncedFloors[0];
+    const bounds = getFloorplanBounds(floor1.walls);
+    const totalAreaAllFloors = syncedFloors.reduce(
+      (sum, f) => sum + f.rooms.reduce((rSum, r) => rSum + r.areaM2, 0),
+      0,
+    );
     return {
       id: projectId,
       nome: nome.trim() || 'Minha prancheta',
       criadoEm,
       atualizadoEm: lastSavedAt ?? criadoEm,
       origem,
-      heightCm,
+      heightCm: floor1.heightCm,
       northAngleDeg,
       roof,
-      walls,
-      openings,
-      rooms,
-      furniture,
+      walls: floor1.walls,
+      openings: floor1.openings,
+      rooms: floor1.rooms,
+      furniture: floor1.furniture,
+      ...(syncedFloors.length > 1 ? { floors: syncedFloors } : {}),
       larguraM: Number((bounds.widthCm / 100).toFixed(2)),
       comprimentoM: Number((bounds.heightCm / 100).toFixed(2)),
-      areaTotalM2: Number(areaTotal.toFixed(2)),
+      areaTotalM2: Number(totalAreaAllFloors.toFixed(2)),
     };
-  }, [areaTotal, criadoEm, furniture, heightCm, lastSavedAt, nome, northAngleDeg, openings, origem, projectId, roof, rooms, walls]);
+  }, [activeFloor, criadoEm, floors, furniture, heightCm, lastSavedAt, nome, northAngleDeg, openings, origem, projectId, roof, rooms, walls]);
 
   const reviewResult = useMemo(
     () => (reviewOpen ? analyzeFloorplan(currentProject) : null),
@@ -421,6 +440,27 @@ export function AbaCriar() {
               onRotateNorth={rotateNorth45}
             />
           )}
+
+          {/* Seletor compacto de andares (1º ao 4º) */}
+          <FloorPill
+            activeFloor={activeFloor}
+            floors={floors}
+            onSelectFloor={setActiveFloor}
+            onAddFloor={(copy) => {
+              const created = addFloor(copy);
+              if (created) {
+                showToast(
+                  copy
+                    ? `${created}º andar criado copiando o de baixo!`
+                    : `${created}º andar criado vazio!`,
+                );
+              }
+            }}
+            onRemoveTopFloor={() => {
+              removeTopFloor();
+              showToast('Andar de cima removido.');
+            }}
+          />
 
           {/* Pílula opcional e recolhível da missão ativa */}
           <MissionPill project={currentProject} />

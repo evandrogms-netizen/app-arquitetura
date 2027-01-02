@@ -4,7 +4,11 @@ import {
   DEFAULT_WALL_HEIGHT_CM,
   DEFAULT_WALL_THICKNESS_CM,
   getOpeningSpec,
+  getProjectFloors,
+  MAX_FLOORS,
   OPENING_CATALOG,
+  type FloorLevel,
+  type FloorLevelNumber,
   type FloorMaterial,
   type FloorplanProject,
   type FurnitureItem,
@@ -66,11 +70,11 @@ function cloneSnapshot(state: HistorySnapshot): HistorySnapshot {
   };
 }
 
-let autosaveTimer: number | null = null;
+let autosaveTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 
 function cancelPendingAutosave() {
   if (autosaveTimer !== null) {
-    window.clearTimeout(autosaveTimer);
+    globalThis.clearTimeout(autosaveTimer);
     autosaveTimer = null;
   }
 }
@@ -78,7 +82,7 @@ function cancelPendingAutosave() {
 function scheduleAutosave(getState: () => FloorplanState) {
   cancelPendingAutosave();
   getState().setSaveStatus('salvando');
-  autosaveTimer = window.setTimeout(async () => {
+  autosaveTimer = globalThis.setTimeout(async () => {
     autosaveTimer = null;
     await getState().saveNow();
   }, 350);
@@ -96,6 +100,72 @@ function computeSummary(walls: Wall[], rooms: Room[]) {
   };
 }
 
+function syncActiveIntoFloors(
+  floors: FloorLevel[],
+  activeFloor: FloorLevelNumber,
+  activeData: Pick<FloorLevel, 'heightCm' | 'walls' | 'openings' | 'rooms' | 'furniture'>,
+): FloorLevel[] {
+  const existing = floors.find((f) => f.level === activeFloor);
+  if (existing) {
+    return floors
+      .map((f) => (f.level === activeFloor ? { level: activeFloor, ...activeData } : f))
+      .sort((a, b) => a.level - b.level);
+  }
+  return [...floors, { level: activeFloor, ...activeData }].sort((a, b) => a.level - b.level);
+}
+
+function makeFloorCloneId(prefix: string, idx: number): string {
+  return `${prefix}-f-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`;
+}
+
+function cloneFloorGeometry(source: FloorLevel, nextLevel: FloorLevelNumber): FloorLevel {
+  const wallIdMap = new Map<string, string>();
+  const walls: Wall[] = source.walls.map((w, idx) => {
+    const newId = makeFloorCloneId('w', idx);
+    wallIdMap.set(w.id, newId);
+    return {
+      ...w,
+      id: newId,
+      start: { ...w.start },
+      end: { ...w.end },
+    };
+  });
+
+  const openings: Opening[] = source.openings
+    .filter((o) => wallIdMap.has(o.wallId))
+    .map((o, idx) => ({
+      ...o,
+      id: makeFloorCloneId('op', idx),
+      wallId: wallIdMap.get(o.wallId)!,
+    }));
+
+  const rooms: Room[] = source.rooms.map((r, idx) => ({
+    ...r,
+    id: makeFloorCloneId('rm', idx),
+    polygon: r.polygon.map((p) => ({ ...p })),
+  }));
+
+  return {
+    level: nextLevel,
+    heightCm: source.heightCm || DEFAULT_WALL_HEIGHT_CM,
+    walls,
+    openings,
+    rooms,
+    furniture: [],
+  };
+}
+
+function makeEmptyFloor(level: FloorLevelNumber, heightCm: number): FloorLevel {
+  return {
+    level,
+    heightCm: heightCm || DEFAULT_WALL_HEIGHT_CM,
+    walls: [],
+    openings: [],
+    rooms: [],
+    furniture: [],
+  };
+}
+
 interface FloorplanState {
   projectId: string;
   nome: string;
@@ -110,6 +180,8 @@ interface FloorplanState {
   openings: Opening[];
   rooms: Room[];
   furniture: FurnitureItem[];
+  activeFloor: FloorLevelNumber;
+  floors: FloorLevel[];
 
   activeTool: ToolId;
   wallDrawMode: WallDrawMode;
@@ -139,6 +211,10 @@ interface FloorplanState {
   selectOpening: (id: string | null) => void;
   selectRoom: (id: string | null) => void;
   selectFurniture: (id: string | null) => void;
+
+  setActiveFloor: (level: FloorLevelNumber) => void;
+  addFloor: (copyFromBelow?: boolean) => FloorLevelNumber | null;
+  removeTopFloor: () => void;
 
   addWall: (rawStart: Point, rawEnd: Point, thresholdCm?: number) => void;
   addRectangularRoom: (cornerA: Point, cornerB: Point) => void;
@@ -202,6 +278,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
     openings: [],
     rooms: [],
     furniture: [],
+    activeFloor: 1,
+    floors: [makeEmptyFloor(1, DEFAULT_WALL_HEIGHT_CM)],
 
     activeTool: 'parede',
     wallDrawMode: 'comodo',
@@ -277,6 +355,109 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         selectedOpeningId: null,
         selectedRoomId: null,
       }),
+
+    setActiveFloor: (level) => {
+      const s = get();
+      if (level === s.activeFloor) return;
+      const synced = syncActiveIntoFloors(s.floors, s.activeFloor, {
+        heightCm: s.heightCm,
+        walls: s.walls,
+        openings: s.openings,
+        rooms: s.rooms,
+        furniture: s.furniture,
+      });
+      const target = synced.find((f) => f.level === level);
+      if (!target) return;
+
+      set({
+        floors: synced,
+        activeFloor: level,
+        heightCm: target.heightCm,
+        walls: target.walls,
+        openings: target.openings,
+        rooms: target.rooms,
+        furniture: target.furniture,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        selectedFurnitureId: null,
+        past: [],
+        future: [],
+      });
+    },
+
+    addFloor: (copyFromBelow = false) => {
+      const s = get();
+      const synced = syncActiveIntoFloors(s.floors, s.activeFloor, {
+        heightCm: s.heightCm,
+        walls: s.walls,
+        openings: s.openings,
+        rooms: s.rooms,
+        furniture: s.furniture,
+      });
+      if (synced.length >= MAX_FLOORS) return null;
+
+      const topFloor = synced[synced.length - 1];
+      const nextNum = Math.min(MAX_FLOORS, topFloor.level + 1) as FloorLevelNumber;
+      const newFloor = copyFromBelow
+        ? cloneFloorGeometry(topFloor, nextNum)
+        : makeEmptyFloor(nextNum, topFloor.heightCm || DEFAULT_WALL_HEIGHT_CM);
+
+      const nextFloors = [...synced, newFloor].sort((a, b) => a.level - b.level);
+      set({
+        floors: nextFloors,
+        activeFloor: nextNum,
+        heightCm: newFloor.heightCm,
+        walls: newFloor.walls,
+        openings: newFloor.openings,
+        rooms: newFloor.rooms,
+        furniture: newFloor.furniture,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        selectedFurnitureId: null,
+        past: [],
+        future: [],
+      });
+      scheduleAutosave(get);
+      return nextNum;
+    },
+
+    removeTopFloor: () => {
+      const s = get();
+      const synced = syncActiveIntoFloors(s.floors, s.activeFloor, {
+        heightCm: s.heightCm,
+        walls: s.walls,
+        openings: s.openings,
+        rooms: s.rooms,
+        furniture: s.furniture,
+      });
+      if (synced.length <= 1) return;
+
+      const remaining = synced.slice(0, -1);
+      const nextActive = Math.min(
+        s.activeFloor,
+        remaining[remaining.length - 1].level,
+      ) as FloorLevelNumber;
+      const target = remaining.find((f) => f.level === nextActive) ?? remaining[0];
+
+      set({
+        floors: remaining,
+        activeFloor: target.level,
+        heightCm: target.heightCm,
+        walls: target.walls,
+        openings: target.openings,
+        rooms: target.rooms,
+        furniture: target.furniture,
+        selectedWallId: null,
+        selectedOpeningId: null,
+        selectedRoomId: null,
+        selectedFurnitureId: null,
+        past: [],
+        future: [],
+      });
+      scheduleAutosave(get);
+    },
 
     addWall: (rawStart, rawEnd, thresholdCm = CORNER_MERGE_CM) => {
       const s = get();
@@ -690,20 +871,24 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         if (lastId) {
           const project = await buscarProjetoLocal(lastId);
           if (project) {
+            const loadedFloors = getProjectFloors(project);
+            const firstFloor = loadedFloors[0];
             set({
               projectId: project.id,
               nome: project.nome,
               criadoEm: project.criadoEm,
               origem: project.origem,
-              heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
+              heightCm: firstFloor.heightCm,
               northAngleDeg: project.northAngleDeg ?? 0,
               roof: project.roof ?? { ...DEFAULT_ROOF_CONFIG },
               driveFileId: project.driveFileId,
               lastSyncedAt: project.lastSyncedAt,
-              walls: project.walls,
-              openings: project.openings,
-              rooms: project.rooms,
-              furniture: project.furniture ?? [],
+              walls: firstFloor.walls,
+              openings: firstFloor.openings,
+              rooms: firstFloor.rooms,
+              furniture: firstFloor.furniture,
+              activeFloor: 1,
+              floors: loadedFloors,
               past: [],
               future: [],
               hydrated: true,
@@ -721,7 +906,18 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
 
     saveNow: async () => {
       const s = get();
-      const summary = computeSummary(s.walls, s.rooms);
+      const syncedFloors = syncActiveIntoFloors(s.floors, s.activeFloor, {
+        heightCm: s.heightCm,
+        walls: s.walls,
+        openings: s.openings,
+        rooms: s.rooms,
+        furniture: s.furniture,
+      });
+      const floor1 = syncedFloors.find((f) => f.level === 1) ?? syncedFloors[0];
+      const summary = computeSummary(
+        floor1.walls,
+        syncedFloors.flatMap((f) => f.rooms),
+      );
       const now = new Date().toISOString();
       const project: FloorplanProject = {
         id: s.projectId,
@@ -729,15 +925,16 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         criadoEm: s.criadoEm,
         atualizadoEm: now,
         origem: s.origem,
-        heightCm: s.heightCm,
+        heightCm: floor1.heightCm,
         northAngleDeg: s.northAngleDeg,
         roof: s.roof,
         driveFileId: s.driveFileId,
         lastSyncedAt: s.lastSyncedAt,
-        walls: s.walls,
-        openings: s.openings,
-        rooms: s.rooms,
-        furniture: s.furniture,
+        walls: floor1.walls,
+        openings: floor1.openings,
+        rooms: floor1.rooms,
+        furniture: floor1.furniture,
+        ...(syncedFloors.length > 1 ? { floors: syncedFloors } : {}),
         larguraM: summary.larguraM,
         comprimentoM: summary.comprimentoM,
         areaTotalM2: summary.areaTotalM2,
@@ -745,7 +942,7 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       try {
         await salvarProjetoLocal(project);
         await salvarUltimoProjetoId(project.id);
-        set({ saveStatus: 'salvo', lastSavedAt: now });
+        set({ floors: syncedFloors, saveStatus: 'salvo', lastSavedAt: now });
         useDriveSyncStore.getState().scheduleAutoSync(project);
         return project;
       } catch {
@@ -772,6 +969,8 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         openings: [],
         rooms: [],
         furniture: [],
+        activeFloor: 1,
+        floors: [makeEmptyFloor(1, DEFAULT_WALL_HEIGHT_CM)],
         past: [],
         future: [],
         selectedWallId: null,
@@ -787,20 +986,24 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
 
     openProject: (project) => {
       cancelPendingAutosave();
+      const loadedFloors = getProjectFloors(project);
+      const firstFloor = loadedFloors[0];
       set({
         projectId: project.id,
         nome: project.nome,
         criadoEm: project.criadoEm,
         origem: project.origem,
-        heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
+        heightCm: firstFloor.heightCm,
         northAngleDeg: project.northAngleDeg ?? 0,
         roof: project.roof ? { ...project.roof } : { ...DEFAULT_ROOF_CONFIG },
         driveFileId: project.driveFileId,
         lastSyncedAt: project.lastSyncedAt,
-        walls: project.walls ?? [],
-        openings: project.openings ?? [],
-        rooms: project.rooms ?? [],
-        furniture: project.furniture ?? [],
+        walls: firstFloor.walls,
+        openings: firstFloor.openings,
+        rooms: firstFloor.rooms,
+        furniture: firstFloor.furniture,
+        activeFloor: 1,
+        floors: loadedFloors,
         past: [],
         future: [],
         selectedWallId: null,
@@ -817,6 +1020,25 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
       cancelPendingAutosave();
       const now = new Date().toISOString();
       const id = makeProjectId();
+      const clonedWalls = template.walls.map((w) => ({
+        ...w,
+        start: { ...w.start },
+        end: { ...w.end },
+      }));
+      const clonedOpenings = template.openings.map((o) => ({ ...o }));
+      const clonedRooms = template.rooms.map((r) => ({
+        ...r,
+        polygon: r.polygon.map((p) => ({ ...p })),
+      }));
+      const clonedFurniture = template.furniture.map((f) => ({ ...f }));
+      const floor1: FloorLevel = {
+        level: 1,
+        heightCm: template.heightCm,
+        walls: clonedWalls,
+        openings: clonedOpenings,
+        rooms: clonedRooms,
+        furniture: clonedFurniture,
+      };
       set({
         projectId: id,
         nome: template.nome,
@@ -827,17 +1049,12 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
         roof: template.roof ? { ...template.roof } : { ...DEFAULT_ROOF_CONFIG },
         driveFileId: undefined,
         lastSyncedAt: undefined,
-        walls: template.walls.map((w) => ({
-          ...w,
-          start: { ...w.start },
-          end: { ...w.end },
-        })),
-        openings: template.openings.map((o) => ({ ...o })),
-        rooms: template.rooms.map((r) => ({
-          ...r,
-          polygon: r.polygon.map((p) => ({ ...p })),
-        })),
-        furniture: template.furniture.map((f) => ({ ...f })),
+        walls: clonedWalls,
+        openings: clonedOpenings,
+        rooms: clonedRooms,
+        furniture: clonedFurniture,
+        activeFloor: 1,
+        floors: [floor1],
         past: [],
         future: [],
         selectedWallId: null,
@@ -860,19 +1077,28 @@ export const useFloorplanStore = create<FloorplanState>((set, get) => {
 
       if (remoteTime > localTime) {
         cancelPendingAutosave();
+        const loadedFloors = getProjectFloors(project);
+        const targetLevel = Math.min(
+          s.activeFloor,
+          loadedFloors[loadedFloors.length - 1].level,
+        ) as FloorLevelNumber;
+        const targetFloor =
+          loadedFloors.find((f) => f.level === targetLevel) ?? loadedFloors[0];
         set({
           nome: project.nome,
           criadoEm: project.criadoEm,
           origem: project.origem,
-          heightCm: project.heightCm ?? DEFAULT_WALL_HEIGHT_CM,
+          heightCm: targetFloor.heightCm,
           northAngleDeg: project.northAngleDeg ?? 0,
           roof: project.roof ? { ...project.roof } : { ...DEFAULT_ROOF_CONFIG },
           driveFileId: project.driveFileId,
           lastSyncedAt: project.lastSyncedAt,
-          walls: project.walls ?? [],
-          openings: project.openings ?? [],
-          rooms: project.rooms ?? [],
-          furniture: project.furniture ?? [],
+          walls: targetFloor.walls,
+          openings: targetFloor.openings,
+          rooms: targetFloor.rooms,
+          furniture: targetFloor.furniture,
+          activeFloor: targetFloor.level,
+          floors: loadedFloors,
           past: [],
           future: [],
           selectedWallId: null,

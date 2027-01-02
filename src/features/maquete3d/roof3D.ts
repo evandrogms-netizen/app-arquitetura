@@ -266,6 +266,7 @@ function buildMonoPitchRoof(
 export function buildRoofMesh(
   project: Pick<FloorplanProject, 'walls' | 'rooms' | 'heightCm' | 'roof'>,
   centerCm: Point,
+  baseYOverrideM?: number,
 ): THREE.Group | null {
   const roof = project.roof;
   if (!roof || !roof.visible || roof.style === 'nenhum') return null;
@@ -284,7 +285,10 @@ export function buildRoofMesh(
   const overhangM = cmToMeters(overhang);
   const innerW = Math.max(0.6, w - overhangM * 2);
   const innerD = Math.max(0.6, d - overhangM * 2);
-  const baseY = cmToMeters(project.heightCm || 280);
+  const baseY =
+    typeof baseYOverrideM === 'number' && Number.isFinite(baseYOverrideM)
+      ? baseYOverrideM
+      : cmToMeters(project.heightCm || 280);
   const pos = toWorld3D(footprint.centerCm, centerCm);
 
   const group = new THREE.Group();

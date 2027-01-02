@@ -106,6 +106,8 @@ export function FloorplanCanvas({
   const openings = useFloorplanStore((s) => s.openings);
   const rooms = useFloorplanStore((s) => s.rooms);
   const furniture = useFloorplanStore((s) => s.furniture);
+  const activeFloor = useFloorplanStore((s) => s.activeFloor);
+  const floors = useFloorplanStore((s) => s.floors);
   const activeTool = useFloorplanStore((s) => s.activeTool);
   const wallDrawMode = useFloorplanStore((s) => s.wallDrawMode);
   const openingPlacementType = useFloorplanStore((s) => s.openingPlacementType);
@@ -977,6 +979,21 @@ export function FloorplanCanvas({
                   opacity={isDark ? 0.34 : 0.24}
                 />
               ))}
+
+          {/* Papel vegetal: contorno sutil das paredes do andar de baixo para facilitar alinhamento */}
+          {activeFloor > 1 &&
+            (floors.find((f) => f.level === activeFloor - 1)?.walls ?? []).map((w) => (
+              <Line
+                key={`trace-${w.id}`}
+                points={[w.start.x, w.start.y, w.end.x, w.end.y]}
+                stroke={isDark ? '#8DB4D4' : '#1D4E6B'}
+                strokeWidth={Math.max(4, w.thicknessCm * 0.45)}
+                dash={[14, 10]}
+                lineCap="round"
+                opacity={isDark ? 0.28 : 0.22}
+                listening={false}
+              />
+            ))}
 
           {walls.map((wall) => {
             const segments = getWallSegmentsWithOpenings(wall, openings);
