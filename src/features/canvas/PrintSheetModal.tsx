@@ -5,6 +5,7 @@ import type { FloorplanProject } from '../../types/floorplan';
 import { useDriveSyncStore } from '../../store/useDriveSyncStore';
 import {
   buildPrintSheetBlob,
+  buildPrintSheetPdfBlob,
   downloadPrintSheetPdf,
   downloadPrintSheetPng,
   renderPrintSheetCanvas,
@@ -92,9 +93,11 @@ export function PrintSheetModal({
     try {
       const outcome = await downloadPrintSheetPng(project, authorName, style);
       setStatusMsg(
-        outcome === 'shared'
-          ? 'Imagem pronta para salvar ou enviar.'
-          : 'Imagem baixada com sucesso.',
+        outcome === 'saved-gallery'
+          ? 'Foto salva na galeria!'
+          : outcome === 'shared'
+            ? 'Imagem pronta para salvar ou enviar.'
+            : 'Imagem baixada com sucesso.',
       );
     } catch {
       setStatusMsg('Não foi possível baixar a imagem agora.');
@@ -109,9 +112,11 @@ export function PrintSheetModal({
     try {
       const outcome = await downloadPrintSheetPdf(project, authorName, style);
       setStatusMsg(
-        outcome === 'shared'
-          ? 'Folha A4 pronta para salvar ou imprimir.'
-          : 'Folha A4 pronta para imprimir.',
+        outcome === 'saved-documents'
+          ? 'PDF salvo em Documentos!'
+          : outcome === 'shared'
+            ? 'Folha A4 pronta para salvar ou imprimir.'
+            : 'Folha A4 pronta para imprimir.',
       );
     } catch {
       setStatusMsg('Não foi possível gerar a folha A4 agora.');
@@ -150,6 +155,24 @@ export function PrintSheetModal({
       setStatusMsg(res.message);
     } catch {
       setStatusMsg('Não foi possível enviar para o Google Drive agora.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSavePdfToDrive = async () => {
+    setBusy(true);
+    setStatusMsg('');
+    try {
+      const { blob, fileName, mimeType } = await buildPrintSheetPdfBlob(
+        project,
+        authorName,
+        style,
+      );
+      const res = await uploadSheet(blob, fileName, mimeType);
+      setStatusMsg(res.message);
+    } catch {
+      setStatusMsg('Não foi possível enviar o PDF para o Google Drive agora.');
     } finally {
       setBusy(false);
     }
@@ -395,21 +418,39 @@ export function PrintSheetModal({
                 <span>Baixar imagem</span>
               </button>
 
-              <button
-                id="botao-salvar-prancha-drive"
-                type="button"
-                onClick={() => void handleSaveToDrive()}
-                disabled={busy || gifBusy}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-bold transition active:scale-[0.98]"
-                style={{
-                  backgroundColor: 'var(--bg-app)',
-                  borderColor: 'var(--borda-forte)',
-                  color: 'var(--primaria)',
-                }}
-              >
-                <CloudUpload className="h-4 w-4" aria-hidden="true" />
-                <span>Salvar no Google Drive</span>
-              </button>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  id="botao-salvar-prancha-drive"
+                  type="button"
+                  onClick={() => void handleSaveToDrive()}
+                  disabled={busy || gifBusy}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-xs font-bold transition active:scale-[0.98]"
+                  style={{
+                    backgroundColor: 'var(--bg-app)',
+                    borderColor: 'var(--borda-forte)',
+                    color: 'var(--primaria)',
+                  }}
+                >
+                  <CloudUpload className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Salvar imagem (PNG) no Drive</span>
+                </button>
+
+                <button
+                  id="botao-salvar-pdf-drive"
+                  type="button"
+                  onClick={() => void handleSavePdfToDrive()}
+                  disabled={busy || gifBusy}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border px-3 py-2.5 text-xs font-bold transition active:scale-[0.98]"
+                  style={{
+                    backgroundColor: 'var(--bg-app)',
+                    borderColor: 'var(--borda-forte)',
+                    color: 'var(--terracota)',
+                  }}
+                >
+                  <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Salvar PDF no Drive</span>
+                </button>
+              </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <button

@@ -36,7 +36,10 @@ export function DriveBackupCard() {
   const [codeInput, setCodeInput] = useState('');
   const [formFeedback, setFormFeedback] = useState('');
 
-  const isConnected = Boolean(configSource);
+  const hasEmbeddedDrive =
+    Boolean(String(import.meta.env.VITE_DRIVE_BRIDGE_URL ?? '').trim()) ||
+    configSource === 'env';
+  const isConnected = Boolean(configSource) || hasEmbeddedDrive;
   const isBusy = status === 'conectando' || status === 'sincronizando';
   const timeStr = formatSyncTime(lastSyncedAt);
 
@@ -91,15 +94,23 @@ export function DriveBackupCard() {
 
         <div className="min-w-0 flex-1">
           <h2 id="titulo-backup-drive" className="text-sm font-bold leading-snug">
-            Cópia no Google Drive
+            {hasEmbeddedDrive
+              ? 'Cópia automática ligada na pasta TraçoLab - Plantas'
+              : 'Cópia no Google Drive'}
           </h2>
           <p className="mt-0.5 text-xs leading-relaxed" style={{ color: 'var(--texto-suave)' }}>
-            Guarde tudo automaticamente na pasta <strong>“TraçoLab - Plantas”</strong> sem encher a memória do celular.
+            {hasEmbeddedDrive
+              ? 'Suas plantas ficam salvas no celular e vão sozinhas para a nuvem quando tiver internet.'
+              : (
+                <>
+                  Guarde tudo automaticamente na pasta <strong>“TraçoLab - Plantas”</strong> sem encher a memória do celular.
+                </>
+              )}
           </p>
         </div>
       </div>
 
-      {/* Não configurado ainda */}
+      {/* Não configurado ainda (somente quando não veio embutido no build) */}
       {!isConnected && (
         <div className="mt-3 flex flex-col gap-2">
           <div

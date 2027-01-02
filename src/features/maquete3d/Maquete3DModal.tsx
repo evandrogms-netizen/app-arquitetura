@@ -17,6 +17,10 @@ import { computeBrazilSunState } from '../sun/sunMath';
 import { SunControlBar } from '../sun/SunControlBar';
 import { useFloorplanStore } from '../../store/useFloorplanStore';
 import { downloadDataUrl, shareNativeBase64File } from '../../utils/shareFile';
+import {
+  lockScreenOrientation,
+  unlockScreenOrientation,
+} from '../../utils/screenOrientation';
 import { slugifyFileName } from '../../utils/text';
 import {
   buildHouseGroup,
@@ -77,21 +81,7 @@ function createWebGLSafe(canvas: HTMLCanvasElement): THREE.WebGLRenderer | null 
 }
 
 function exitFullscreenAndUnlock(): void {
-  try {
-    const orientation = screen.orientation as ScreenOrientation & {
-      unlock?: () => void;
-    };
-    orientation?.unlock?.();
-  } catch {
-    // Ignora caso o navegador não suporte desbloqueio programático
-  }
-  try {
-    if (document.fullscreenElement && document.exitFullscreen) {
-      void document.exitFullscreen().catch(() => {});
-    }
-  } catch {
-    // Ignora se já saiu da tela cheia
-  }
+  void unlockScreenOrientation();
 }
 
 export default function Maquete3DModal({
@@ -154,7 +144,9 @@ export default function Maquete3DModal({
   const [roofOpen, setRoofOpen] = useState(false);
   const [sunHour, setSunHour] = useState(10);
   const [sunPlaying, setSunPlaying] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isLandscape, setIsLandscape] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth > window.innerHeight,
+  );
 
   const [firstPerson, setFirstPerson] = useState(false);
   const [running, setRunning] = useState(false);
@@ -630,8 +622,8 @@ export default function Maquete3DModal({
   }, [onClose]);
 
   useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+    const syncOrientation = () => {
+      setIsLandscape(window.innerWidth > window.innerHeight);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -639,10 +631,14 @@ export default function Maquete3DModal({
         handleClose();
       }
     };
-    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    document.addEventListener('fullscreenchange', syncOrientation);
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+      document.removeEventListener('fullscreenchange', syncOrientation);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [handleClose]);
@@ -666,23 +662,12 @@ export default function Maquete3DModal({
   };
 
   const handleRotateLandscape = async () => {
-    if (document.fullscreenElement) {
-      exitFullscreenAndUnlock();
-      return;
-    }
-    try {
-      const rootEl = document.documentElement;
-      if (rootEl.requestFullscreen) {
-        await rootEl.requestFullscreen();
-      }
-      const orientation = screen.orientation as ScreenOrientation & {
-        lock?: (mode: string) => Promise<void>;
-      };
-      if (orientation?.lock) {
-        await orientation.lock('landscape');
-      }
-    } catch {
-      // Fallback silencioso caso o navegador exija virar o celular manualmente
+    const nextMode = isLandscape ? 'portrait' : 'landscape';
+    const locked = await lockScreenOrientation(nextMode);
+    if (locked) {
+      setIsLandscape(nextMode === 'landscape');
+    } else {
+      setIsLandscape(window.innerWidth > window.innerHeight);
     }
   };
 
@@ -871,20 +856,23 @@ export default function Maquete3DModal({
                 id="botao-deitar-3d"
                 type="button"
                 onClick={() => void handleRotateLandscape()}
-                aria-pressed={isFullscreen}
-                aria-label={isFullscreen ? 'Sair da tela cheia deitada' : 'Tela cheia deitada'}
-                title={isFullscreen ? 'Sair da tela cheia' : 'Deitar tela'}
+                aria-pressed={isLandscape}
+                aria-label={isLandscape ? 'Voltar tela em pé' : 'Deitar tela'}
+                title={isLandscape ? 'Em pé' : 'Deitar tela'}
                 className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-2xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm backdrop-blur-md transition active:scale-95"
                 style={{
-                  backgroundColor: isFullscreen
+                  backgroundColor: isLandscape
                     ? 'var(--primaria)'
                     : 'color-mix(in srgb, var(--bg-superficie) 90%, transparent)',
-                  borderColor: isFullscreen ? 'var(--primaria)' : 'var(--borda)',
-                  color: isFullscreen ? '#FFFFFF' : 'var(--texto)',
+                  borderColor: isLandscape ? 'var(--primaria)' : 'var(--borda)',
+                  color: isLandscape ? '#FFFFFF' : 'var(--texto)',
                 }}
               >
-                <Smartphone className="h-4 w-4 shrink-0 rotate-90" aria-hidden="true" />
-                <span className="hidden sm:inline">Deitar</span>
+                <Smartphone
+                  className={`h-4 w-4 shrink-0 transition-transform ${isLandscape ? '' : 'rotate-90'}`}
+                  aria-hidden="true"
+                />
+                <span className="hidden sm:inline">{isLandscape ? 'Em pé' : 'Deitar'}</span>
               </button>
 
               <button
