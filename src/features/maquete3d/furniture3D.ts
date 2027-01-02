@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import type { FurnitureItem } from '../../types/floorplan';
 import { findCatalogItem } from '../../data/furnitureCatalog';
+import { getProceduralTexture, type ProceduralTextureKind } from './proceduralTextures';
 import { cmToMeters } from './sceneMath';
+
+function waterRoundMat(color: string | number): THREE.MeshStandardMaterial {
+  const m = mat(color, 0.18, 0.1);
+  m.map = getProceduralTexture('water');
+  return m;
+}
 
 function mat(color: string | number, roughness = 0.72, metalness = 0.05): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness });
@@ -194,7 +201,19 @@ export function buildFurnitureMesh(item: FurnitureItem): THREE.Group {
   let whiteMat: THREE.MeshStandardMaterial | null = null;
   let glassMat: THREE.MeshStandardMaterial | null = null;
 
-  const getMainMat = () => (mainMat ??= mat(colorHex));
+  const getMainMat = () => {
+    if (!mainMat) {
+      mainMat = mat(colorHex);
+      const texKind: ProceduralTextureKind | null =
+        shape === 'sofa-2' || shape === 'sofa-3' || shape === 'sofa-l' || shape === 'armchair'
+          ? 'carpet'
+          : shape === 'bbq'
+            ? 'brick'
+            : null;
+      if (texKind) mainMat.map = getProceduralTexture(texKind);
+    }
+    return mainMat;
+  };
   const getWoodMat = () => (woodMat ??= mat('#A7825A', 0.8));
   const getDarkMat = () => (darkMat ??= mat('#32363A', 0.55, 0.25));
   const getWhiteMat = () => (whiteMat ??= mat('#F4F2ED', 0.65));
@@ -493,6 +512,7 @@ export function buildFurnitureMesh(item: FurnitureItem): THREE.Group {
       group.add(box(w, 0.08, d, mat('#E6E1D6', 0.85), 0, 0.04, 0));
       const waterMat = new THREE.MeshStandardMaterial({
         color: colorHex,
+        map: getProceduralTexture('water'),
         transparent: true,
         opacity: 0.82,
         roughness: 0.12,
@@ -652,7 +672,7 @@ export function buildFurnitureMesh(item: FurnitureItem): THREE.Group {
     case 'pool-round': {
       const r = Math.min(w, d) / 2;
       group.add(cyl(r, r, Math.max(0.18, h), 20, mat('#EAE6DF', 0.8), 0, Math.max(0.09, h / 2), 0));
-      group.add(cyl(Math.max(0.2, r - 0.14), Math.max(0.2, r - 0.14), Math.max(0.2, h + 0.01), 20, mat(colorHex, 0.18, 0.1), 0, Math.max(0.1, h / 2) + 0.01, 0));
+      group.add(cyl(Math.max(0.2, r - 0.14), Math.max(0.2, r - 0.14), Math.max(0.2, h + 0.01), 20, waterRoundMat(colorHex), 0, Math.max(0.1, h / 2) + 0.01, 0));
       break;
     }
 

@@ -718,6 +718,14 @@ export function buildHouseGroup({
     for (const item of floor.furniture) {
       const pos = toWorld3D({ x: item.x, y: item.y }, centerCm);
       const meshGroup = buildFurnitureMesh(item);
+      const poolShape = findCatalogItem(item.catalogId)?.shape;
+      if (poolShape === 'pool' || poolShape === 'pool-round') {
+        const wt = getProceduralTexture('water');
+        if (wt && !seenWaterTex.has(wt)) {
+          seenWaterTex.add(wt);
+          waterTextures.push(wt);
+        }
+      }
       meshGroup.position.set(pos.x, 0.01, pos.z);
 
       const idLower = item.catalogId.toLowerCase();
